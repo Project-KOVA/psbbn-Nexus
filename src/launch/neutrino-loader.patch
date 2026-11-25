@@ -1,0 +1,100 @@
+Neutrino 669acaa3838770481e4f9b5a708c133c3a4e7278 loader integration
+Licensed under the Academic Free License version 3.0.
+PSBBN-Nexus modifications by Danny Nunez (dnunezx), 2026.
+
+--- a/ee/loader/src/main.c
++++ b/ee/loader/src/main.c
+@@ -1,3 +1,4 @@
++#include "nexus_sonic_bootstrap.h"
+ // LUNA 2026
+ // libc/newlib
+ #include <stdio.h>
+@@ -47,6 +48,8 @@
+ #define NEWLIB_PORT_AWARE
+ #include <fileXio_rpc.h>
+ #include <io_common.h>
++
++#define printf nx_sonic_native_log
+ 
+ DISABLE_PATCHED_FUNCTIONS();      // Disable the patched functionalities
+ DISABLE_EXTRA_TIMERS_FUNCTIONS(); // Disable the extra functionalities for timers
+@@ -298,7 +301,7 @@
+  * Detects DVD-DL by checking for a second PVD at layer0_lba_size.
+  * Returns 0 on success, -1 on error.
+  */
+-static int setup_dvd_iso(const char *path, off_t *out_iso_size,
++static int setup_dvd_iso(const char *path, int64_t *out_iso_size,
+                          uint32_t *out_layer1_lba_start)
+ {
+     int fd;
+@@ -322,6 +325,10 @@
+     }
+ 
+     *out_iso_size = lseek64(fd, 0, SEEK_END);
++    if (!nx_sonic_iso_size(path, *out_iso_size)) {
++        close(fd);
++        nx_sonic_native_failure("ISO path or 64-bit size");
++    }
+     printf("- size = %dMiB\n", (int)(*out_iso_size / (1024 * 1024)));
+ 
+     // Validate ISO header (PVD at sector 16)
+@@ -473,8 +480,9 @@
+     return result;
+ }
+ 
+-int main(int argc, char *argv[])
++static int nexus_loader_main(int argc, char *argv[])
+ {
++    nx_sonic_native_begin(argc, argv);
+     // Copy LUNA's resident argv before any loader operation reuses scratch RAM.
+     int handoff = luna_handoff_expand(&argc, &argv);
+     if (handoff < 0) {
+@@ -488,7 +496,7 @@
+     int fd_system_cnf;
+     char system_cnf_data[128] = {0};
+     char romver[16];
+-    off_t iso_size = 0;
++    int64_t iso_size = 0;
+     uint32_t layer1_lba_start = 0;
+     int iELFArgcStart;
+ 
+@@ -941,6 +949,9 @@
+             sGameID[11] = '\0';
+         } else
+             sGameID[0] = '\0';
++
++        if (!nx_sonic_game_id(sGameID))
++            nx_sonic_native_failure("ISO game ID");
+ 
+         toml_datum_t tbl_gc = toml_get(toml_compat.toptab, sGameID);
+         if (tbl_gc.type == TOML_TABLE) {
+@@ -1324,7 +1335,14 @@
+      * **********************************************************************
+      */
+ 
++    nx_sonic_native_set_english();
+     ExecPS2((void *)eh->entry, NULL, ee_core_argc, ee_core_argv);
+ 
+     return 0;
+ }
++
++int main(int argc, char *argv[])
++{
++    nexus_loader_main(argc, argv);
++    nx_sonic_native_failure("Neutrino loader returned");
++}
+--- a/ee/loader/Makefile
++++ b/ee/loader/Makefile
+@@ -1,8 +1,9 @@
++EE_INCS += -Iinclude
+ # LUNA 2026
+-GIT_TAG = $(shell git describe --tags --exclude=latest)
++GIT_TAG = nexus-sonic-v25-669acaa38387
+ 
+-EE_OBJS = main.o modlist.o config.o fhi_config.o pfs_vmc.o vmc_image.o xparam.o patch.o ioprp.o tomlc17.o iso_cnf.o mmce.o mmceman_irx.o sio2man_irx.o
+-EE_LIBS = -lfileXio -lpatches
++EE_OBJS = sonic_bootstrap.o sonic_native.o main.o modlist.o config.o fhi_config.o pfs_vmc.o vmc_image.o xparam.o patch.o ioprp.o tomlc17.o iso_cnf.o mmce.o mmceman_irx.o sio2man_irx.o
++EE_LIBS = -lfileXio -lpatches -ldebug
+ EE_CFLAGS = -DGIT_TAG=\"$(GIT_TAG)\"
+ 
+ ifeq ($(LUNA_EMULATOR_HOST_IGR),1)

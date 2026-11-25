@@ -1,0 +1,40 @@
+# psbbn-Nexus
+# Copyright (C) 2026 Danny Nunez (dnunezx)
+
+OUT := build
+UI := ui/appearance
+MIPS_PREFIX ?= mipsel-linux-gnu-
+MIPS_CFLAGS := -std=gnu99 -O2 -march=r5900 -msingle-float -mabi=32 -mno-abicalls \
+    -fno-pic -fno-pie -fno-builtin -ffreestanding -fno-tree-loop-distribute-patterns \
+    -fno-stack-protector -G0 -Wall -Wextra -Werror
+STORAGE := block catalog collection_provider exfat iso launch layout scanner
+STORAGE_OBJECTS := $(addprefix $(OUT)/,$(addsuffix .o,$(STORAGE)))
+
+.PHONY: all dashboard
+all: $(OUT)/libnexus.a
+dashboard: $(OUT)/collection.elf $(OUT)/wallpaper.elf
+
+$(OUT):
+	mkdir -p $@
+
+$(OUT)/libnexus.a: $(STORAGE_OBJECTS)
+	$(AR) rcs $@ $^
+
+$(OUT)/%.o: src/discovery/%.c $(wildcard include/*.h) | $(OUT)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Iinclude -c $< -o $@
+
+$(OUT)/collection_modes.o: $(UI)/collection_modes.c $(wildcard $(UI)/*.inc) include/nexus_jacket.h
+$(OUT)/paired_wallpapers_v3.o: $(UI)/paired_wallpapers_v3.c $(UI)/paired_wallpapers_v2.c $(UI)/paired_wallpapers.c $(UI)/paired_addresses.h
+$(OUT)/wallpaper_call.o: $(UI)/wallpaper_call.S $(UI)/wallpaper_addresses.inc
+
+$(OUT)/%.o: $(UI)/%.c | $(OUT)
+	$(MIPS_PREFIX)gcc $(MIPS_CFLAGS) -c $< -o $@
+
+$(OUT)/%.o: $(UI)/%.S | $(OUT)
+	$(MIPS_PREFIX)as -march=r5900 -msingle-float -I $(UI) -o $@ $<
+
+$(OUT)/collection.elf: $(OUT)/collection_modes.o $(OUT)/collection_action_modules.o $(OUT)/collection_call.o $(UI)/collection-view.ld
+	$(MIPS_PREFIX)ld -T $(lastword $^) -o $@ $(filter %.o,$^)
+
+$(OUT)/wallpaper.elf: $(OUT)/paired_wallpapers_v3.o $(OUT)/wallpaper_call.o $(UI)/paired.ld
+	$(MIPS_PREFIX)ld -T $(lastword $^) -o $@ $(filter %.o,$^)
