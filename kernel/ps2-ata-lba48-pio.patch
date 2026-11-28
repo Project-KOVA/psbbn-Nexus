@@ -1,0 +1,128 @@
+--- a/drivers/ide/ide-disk.c
++++ b/drivers/ide/ide-disk.c
+@@ -134,8 +134,12 @@
+ /*
+  * read_intr() is the handler for disk read/multread interrupts
+  */
+-static ide_startstop_t read_intr (ide_drive_t *drive)
+-{
++static ide_startstop_t read_intr (ide_drive_t *drive);
++static ide_startstop_t read_ext_intr (ide_drive_t *drive);
++
++static ide_startstop_t read_pio_intr (ide_drive_t *drive, int extended)
++{
++	ide_handler_t *handler = extended ? read_ext_intr : read_intr;
+ 	byte stat;
+ 	int i;
+ 	unsigned int msect, nsect;
+@@ -147,10 +151,10 @@
+ 			return ide_error(drive, "read_intr", stat);
+ 		}
+ 		/* no data yet, so wait for another interrupt */
+-		ide_set_handler(drive, &read_intr, WAIT_CMD, NULL);
++		ide_set_handler(drive, handler, WAIT_CMD, NULL);
+ 		return ide_started;
+ 	}
+-	msect = drive->mult_count;
++	msect = extended ? 0 : drive->mult_count;
+ 	
+ read_next:
+ 	rq = HWGROUP(drive)->rq;
+@@ -175,10 +179,20 @@
+ 	if (i > 0) {
+ 		if (msect)
+ 			goto read_next;
+-		ide_set_handler (drive, &read_intr, WAIT_CMD, NULL);
++		ide_set_handler (drive, handler, WAIT_CMD, NULL);
+                 return ide_started;
+ 	}
+         return ide_stopped;
++}
++
++static ide_startstop_t read_intr (ide_drive_t *drive)
++{
++	return read_pio_intr(drive, 0);
++}
++
++static ide_startstop_t read_ext_intr (ide_drive_t *drive)
++{
++	return read_pio_intr(drive, 1);
+ }
+ 
+ /*
+@@ -365,8 +379,60 @@
+  * using LBA if supported, or CHS otherwise, to address sectors.
+  * It also takes care of issuing special DRIVE_CMDs.
+  */
++#define NEXUS_LBA28_SECTORS (1UL << 28)
++#define NEXUS_MAX_SECTORS 0xfffffffeUL /* Signed KiB size in the 2.4 block layer. */
++#define NEXUS_READ_SECTORS_EXT 0x24
++
++static unsigned long idedisk_lba48_capacity (const struct hd_driveid *id)
++{
++	const unsigned short *words = &id->words94_125[100 - 94];
++	unsigned long sectors;
++
++	/* IDENTIFY 83[15:14] validates its command support bits. */
++	if ((id->command_set_2 & 0xc400) != 0x4400)
++		return 0;
++	if (words[3] || (words[0] == 0xffff && words[1] == 0xffff &&
++			 words[2] == 0xffff))
++		return 0;
++	if (words[2])
++		return NEXUS_MAX_SECTORS;
++	sectors = words[0] | ((unsigned long)words[1] << 16);
++	return sectors > NEXUS_MAX_SECTORS ? NEXUS_MAX_SECTORS : sectors;
++}
++
+ static ide_startstop_t do_rw_disk (ide_drive_t *drive, struct request *rq, unsigned long block)
+ {
++	unsigned long count = rq->nr_sectors;
++
++	/* The dashboard's game volume is read-only. A crossing request also
++	 * needs an extended command even if its first sector fits LBA28. */
++	if (drive->select.b.lba && (block >= NEXUS_LBA28_SECTORS ||
++			count > NEXUS_LBA28_SECTORS - block)) {
++		if (rq->cmd != READ || drive->using_dma || !count || count > 0xffff ||
++		    drive->capacity <= NEXUS_LBA28_SECTORS || block >= drive->capacity ||
++		    count > drive->capacity - block) {
++			printk(KERN_ERR "%s: unsupported extended ATA request\n", drive->name);
++			ide_end_request(0, HWGROUP(drive));
++			return ide_stopped;
++		}
++		if (IDE_CONTROL_REG)
++			OUT_BYTE(drive->ctl, IDE_CONTROL_REG);
++		OUT_BYTE(drive->select.all & 0xf0, IDE_SELECT_REG);
++		/* Write the high-order task-file bytes before the low-order bytes. */
++		OUT_BYTE(0, IDE_FEATURE_REG);
++		OUT_BYTE(count >> 8, IDE_NSECTOR_REG);
++		OUT_BYTE(block >> 24, IDE_SECTOR_REG);
++		OUT_BYTE(0, IDE_LCYL_REG);
++		OUT_BYTE(0, IDE_HCYL_REG);
++		OUT_BYTE(0, IDE_FEATURE_REG);
++		OUT_BYTE(count, IDE_NSECTOR_REG);
++		OUT_BYTE(block, IDE_SECTOR_REG);
++		OUT_BYTE(block >> 8, IDE_LCYL_REG);
++		OUT_BYTE(block >> 16, IDE_HCYL_REG);
++		ide_set_handler(drive, &read_ext_intr, WAIT_CMD, NULL);
++		OUT_BYTE(NEXUS_READ_SECTORS_EXT, IDE_COMMAND_REG);
++		return ide_started;
++	}
+ 	if (IDE_CONTROL_REG)
+ 		OUT_BYTE(drive->ctl,IDE_CONTROL_REG);
+ 	OUT_BYTE(0x00, IDE_FEATURE_REG);
+@@ -515,8 +581,14 @@
+ 
+ 	/* Determine capacity, and use LBA if the drive properly supports it */
+ 	if ((id->capability & 2) && lba_capacity_is_ok(id)) {
++		unsigned long extended = idedisk_lba48_capacity(id);
++
+ 		capacity = id->lba_capacity;
+ 		drive->cyl = capacity / (drive->head * drive->sect);
++		if (extended > capacity && extended > NEXUS_LBA28_SECTORS)
++			capacity = extended;
++		else if (capacity > NEXUS_LBA28_SECTORS)
++			capacity = NEXUS_LBA28_SECTORS;
+ 		drive->select.b.lba = 1;
+ 	}
+ 	drive->capacity = capacity;
