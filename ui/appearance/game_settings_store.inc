@@ -1,3 +1,6 @@
+/* psbbn-Nexus
+ * Copyright (C) 2026 Danny Nunez (dnunezx)
+ */
 /* Kept apart from the catalog. The key is the registered Nexus APA title. */
 #include "../../include/nexus_sonic_settings.h"
 #include "../../include/nexus_ps1.h"

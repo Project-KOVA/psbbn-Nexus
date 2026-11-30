@@ -1,3 +1,6 @@
+/* psbbn-Nexus
+ * Copyright (C) 2026 Danny Nunez (dnunezx)
+ */
 /* Nexus paired bitmap themes. Stock signed background owns motion and fades. */
 #include <stdint.h>
 #include "paired_addresses.h"

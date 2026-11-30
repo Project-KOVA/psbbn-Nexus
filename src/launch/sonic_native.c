@@ -1,3 +1,6 @@
+/* psbbn-Nexus
+ * Copyright (C) 2026 Danny Nunez (dnunezx)
+ */
 /* SPDX-License-Identifier: MIT. PS2SDK operations are confined to this binding. */
 #define NEWLIB_PORT_AWARE
 #include "nexus_sonic_bootstrap.h"

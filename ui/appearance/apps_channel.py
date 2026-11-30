@@ -1,3 +1,5 @@
+# psbbn-Nexus
+# Copyright (C) 2026 Danny Nunez (dnunezx)
 """Extend the exact r38 Top Menu with an OEM Apps subgroup; no launch backend."""
 import hashlib
 from xml.etree import ElementTree as ET

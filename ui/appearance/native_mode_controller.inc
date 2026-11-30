@@ -1,3 +1,6 @@
+/* psbbn-Nexus
+ * Copyright (C) 2026 Danny Nunez (dnunezx)
+ */
 /* Scene ownership, native camera transitions, footer, and exclusive input. */
 static int *object_pointer(int id)
 {

@@ -1,3 +1,5 @@
+# psbbn-Nexus
+# Copyright (C) 2026 Danny Nunez (dnunezx)
 # Development template; not installed or physically verified.
 boot_auto = $PSBBN
 boot_triangle = hdd0:__system:pfs:/nexus/disk-probe.elf

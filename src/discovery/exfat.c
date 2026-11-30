@@ -1,3 +1,6 @@
+/* psbbn-Nexus
+ * Copyright (C) 2026 Danny Nunez (dnunezx)
+ */
 /* SPDX-License-Identifier: MIT
  * Read-only bounded exFAT subset. Layout reference: Microsoft exFAT specification.
  * No on-disk structure is modified. Not a mountable filesystem driver.

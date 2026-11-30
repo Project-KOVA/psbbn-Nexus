@@ -1,3 +1,6 @@
+/* psbbn-Nexus
+ * Copyright (C) 2026 Danny Nunez (dnunezx)
+ */
 /* List owns artwork and the slide. Collections/Favorites uses stock Options. */
 enum { OPT_CLOSED, OPT_ENTER, OPT_OPEN, OPT_EXIT, OPT_NATIVE, OPT_OEM,
        OPT_TICKS = 28, OPT_POPUP_TIMEOUT = 120 };

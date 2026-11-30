@@ -1,3 +1,6 @@
+/* psbbn-Nexus
+ * Copyright (C) 2026 Danny Nunez (dnunezx)
+ */
 /* SPDX-License-Identifier: MIT */
 #ifndef NEXUS_LAUNCH_H
 #define NEXUS_LAUNCH_H

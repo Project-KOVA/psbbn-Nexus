@@ -1,3 +1,6 @@
+/* psbbn-Nexus
+ * Copyright (C) 2026 Danny Nunez (dnunezx)
+ */
 /* SPDX-License-Identifier: MIT
  * Read-only APA-Jail A2/MBR contract validator. No formatting or device writes.
  * Geometry lead: Berion's APA-Jail as used by the pinned Definitive installer.

@@ -1,3 +1,6 @@
+/* psbbn-Nexus
+ * Copyright (C) 2026 Danny Nunez (dnunezx)
+ */
 /* Repair custom wallpaper composition; Original retains stock world planes. */
 #include "paired_wallpapers.c"
 static struct { int handle; unsigned role; } layers[16];
