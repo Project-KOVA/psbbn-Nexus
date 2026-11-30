@@ -1,0 +1,45 @@
+--- a/drivers/ide/ide.c
++++ b/drivers/ide/ide.c
+@@ -2335,22 +2335,27 @@
+  */
+ int ide_register_hw (hw_regs_t *hw, ide_hwif_t **hwifp)
+ {
+-	int index, retry = 1;
++	int index, retry = 1, first = 0;
+ 	ide_hwif_t *hwif;
+ 
++#ifdef CONFIG_PSBBN_MMCE
++	/* Keep IDE0_MAJOR and /dev/hda for the MMCE system image. */
++	first = 1;
++#endif
++
+ 	do {
+-		for (index = 0; index < MAX_HWIFS; ++index) {
++		for (index = first; index < MAX_HWIFS; ++index) {
+ 			hwif = &ide_hwifs[index];
+ 			if (hwif->hw.io_ports[IDE_DATA_OFFSET] == hw->io_ports[IDE_DATA_OFFSET])
+ 				goto found;
+ 		}
+-		for (index = 0; index < MAX_HWIFS; ++index) {
++		for (index = first; index < MAX_HWIFS; ++index) {
+ 			hwif = &ide_hwifs[index];
+ 			if ((!hwif->present && !hwif->mate && !initializing) ||
+ 			    (!hwif->hw.io_ports[IDE_DATA_OFFSET] && initializing))
+ 				goto found;
+ 		}
+-		for (index = 0; index < MAX_HWIFS; index++)
++		for (index = first; index < MAX_HWIFS; index++)
+ 			ide_unregister(index);
+ 	} while (retry--);
+ 	return -1;
+--- a/drivers/ide/ps2ide.c
++++ b/drivers/ide/ps2ide.c
+@@ -177,6 +177,8 @@
+ 	ide_setup_ports(&hw, (ide_ioreg_t)PS2_HDD_BASE, ps2_ide_offsets,
+ 			0, 0, NULL, IRQ_SBUS_PCIC);
+ 	index = ide_register_hw(&hw, NULL);
++	if (index < 0)
++		return;
+ 
+ 	hwif = &ide_hwifs[index];
+ 	hwif->selectproc = ps2_ide_select;

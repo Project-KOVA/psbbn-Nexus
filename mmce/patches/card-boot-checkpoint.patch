@@ -1,0 +1,83 @@
+--- a/Makefile
++++ b/Makefile
+@@ -58,7 +58,7 @@
+ 	$(EE_CC) $(EE_CFLAGS) $(EE_INCS) -Ivendor/common -DPSBBN_BOOT_BUILD -DPSBBN_COMBINED_BUILD -DPSBBN_FAST_BOOT -DPSBBN_PERF_TRACE -c $< -o $@
+ 
+ src/sound_boot_main.o: src/real_image.c src/boot_launch.h src/sound_start.h src/mmce_scan.h src/collection_sync.h include/iso_scan.h include/mmce_catalog.h include/boot_elf.h include/boot_trace.h include/block_rpc.h include/real_checks.h include/suite_rpc.h vendor/common/fhi_fileid_config.h
+-	$(EE_CC) $(EE_CFLAGS) $(EE_INCS) -Ivendor/common -DPSBBN_BOOT_BUILD -DPSBBN_SOUND_BUILD -c $< -o $@
++	$(EE_CC) $(EE_CFLAGS) $(EE_INCS) -Ivendor/common -DPSBBN_BOOT_BUILD -DPSBBN_SOUND_BUILD -DPSBBN_NEXUS_MMCE_CARD -c $< -o $@
+ 
+ build/sound_linux_kernel.c: build/linux-sound/vmlinux
+ 	$(PS2SDK)/bin/bin2c $< $@ linux_kernel
+--- a/src/real_image.c
++++ b/src/real_image.c
+@@ -74,7 +74,7 @@
+ static char log_text[262144], saved_path[80];
+ static unsigned int log_used;
+ static int fxio, usb_loaded, rpc_dead;
+-#if defined(PSBBN_FAST_BOOT) && !defined(PSBBN_USB_BUILD)
++#if defined(PSBBN_NEXUS_MMCE_CARD) || (defined(PSBBN_FAST_BOOT) && !defined(PSBBN_USB_BUILD))
+ static int checkpoint_slot = -1;
+ #endif
+ #ifdef PSBBN_BOOT_BUILD
+@@ -164,6 +164,7 @@
+     return 1;
+ }
+ 
++#ifndef PSBBN_NEXUS_MMCE_CARD
+ static int start_usb(void)
+ {
+     if (usb_loaded) return 1;
+@@ -172,6 +173,7 @@
+     usb_loaded = 1;
+     return 1;
+ }
++#endif
+ 
+ static int write_report_path(const char *path)
+ {
+@@ -192,6 +194,12 @@
+ 
+ static int save_report(void)
+ {
++#ifdef PSBBN_NEXUS_MMCE_CARD
++    char path[80];
++    if (!fxio || checkpoint_slot < 0 || checkpoint_slot >= 2) return 0;
++    snprintf(path, sizeof(path), "mmce%d:/PSBBN/NEXUS-BOOT.log", checkpoint_slot);
++    return write_report_path(path);
++#else
+ #if defined(PSBBN_FAST_BOOT) && !defined(PSBBN_USB_BUILD)
+     char card_path[80];
+     if (fxio && checkpoint_slot >= 0 && checkpoint_slot < 2) {
+@@ -224,6 +232,7 @@
+         if (write_report_path(paths[i])) return 1;
+     }
+     return 0;
++#endif
+ }
+ 
+ static unsigned int crc32(const unsigned char *p, unsigned int size)
+@@ -616,8 +625,22 @@
+             report("No valid USB PSBBN/real-checks.bin found. Copy the full PSBBN folder to the exFAT USB drive.\n");
+ #else
+         for (slot = 0; slot < 2; ++slot) {
++#ifdef PSBBN_NEXUS_MMCE_CARD
++            if (!read_checks(slot)) continue;
++            if (selected >= 0) {
++                report("Two MMCE boot profiles found; use only one Nexus boot card.\n");
++                selected = -1;
++                break;
++            }
++            selected = slot;
++#else
+             if (read_checks(slot)) { selected = slot; break; }
+-        }
++#endif
++        }
++#ifdef PSBBN_NEXUS_MMCE_CARD
++        if (selected >= 0 && !read_checks(selected)) selected = -1;
++        checkpoint_slot = selected;
++#endif
+ #endif
+         result(0, selected >= 0);
+ #if defined(PSBBN_FAST_BOOT) && !defined(PSBBN_USB_BUILD)

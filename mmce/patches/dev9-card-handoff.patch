@@ -1,0 +1,56 @@
+--- a/src/boot_launch.h
++++ b/src/boot_launch.h
+@@ -6,6 +6,13 @@
+ #include "boot_trace.h"
+ #include "perf_trace.h"
+ #include "native_console.h"
++#ifdef PSBBN_NEXUS_MMCE_DEV9
++#ifndef PSBBN_NEXUS_MMCE_CARD
++#error The optional DEV9 pilot requires the Nexus MMCE card launcher
++#endif
++#include "nexus_mmce_dev9.h"
++MOD(nexus_expbay);
++#endif
+ MOD(atad_checked); MOD(block_rpc);
+ #ifdef PSBBN_SOUND_BUILD
+ MOD(libsd); MOD(sdrdrv);
+@@ -189,6 +196,9 @@
+ {
+     int i, rv, pass = 1, interrupts, trace_ok;
+     unsigned int osd = 0;
++#ifdef PSBBN_NEXUS_MMCE_DEV9
++    int dev9_pcic = 0;
++#endif
+     if (!boot_elf_valid(linux_kernel, size_linux_kernel) || size_linux_sbios < 16 ||
+         size_linux_sbios > 0xf000 || memcmp(linux_sbios + 4, "PS2b", 4)) {
+         report("Embedded kernel/SBIOS validation failed\n"); return;
+@@ -258,6 +268,16 @@
+         reset_iop(); if (file_environment()) save_report();
+         return;
+     }
++#ifdef PSBBN_NEXUS_MMCE_DEV9
++    rv = -1;
++    i = SifExecModuleBuffer(nexus_expbay_irx, size_nexus_expbay_irx, 0, NULL, &rv);
++    if (i >= 0 && rv == NEXUS_DEV9_EXPBAY) {
++        dev9_pcic = rv;
++        report("DEV9 ATA ready; Linux IDE may probe /dev/hdc.\n");
++    } else {
++        report("DEV9 ATA unavailable (id=%d result=%d); continuing with MMCE.\n", i, rv);
++    }
++#endif
+ #ifndef PSBBN_USB_BUILD
+     /* USB belongs to Linux after this point; do not load an IOP USB driver. */
+     if (!LOAD(intrelay)) {
+@@ -267,6 +287,12 @@
+     }
+ #endif
+     memset(&boot_page, 0, sizeof(boot_page));
++#ifdef PSBBN_NEXUS_MMCE_DEV9
++    if (dev9_pcic) {
++        boot_page.info.pccard = NEXUS_DEV9_HDD_PRESENT;
++        boot_page.info.pcic = dev9_pcic;
++    }
++#endif
+     boot_page.info.magic = 0x50324c42; boot_page.info.size = sizeof(boot_page.info);
+     boot_page.info.sbios = 0x80001000; boot_page.info.maxmem = 32 * 1024 * 1024 - 4096;
+     boot_page.info.command = 0x81fff000U + offsetof(struct boot_page, command);
