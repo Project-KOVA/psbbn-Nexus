@@ -1,6 +1,3 @@
-/* psbbn-Nexus
- * Copyright (C) 2026 Danny Nunez (dnunezx)
- */
 /* SPDX-License-Identifier: MIT */
 #include "nexus_catalog.h"
 #include <string.h>

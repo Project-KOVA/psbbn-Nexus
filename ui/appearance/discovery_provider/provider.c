@@ -1,6 +1,3 @@
-/* psbbn-Nexus
- * Copyright (C) 2026 Danny Nunez (dnunezx)
- */
 /* SPDX-License-Identifier: MIT
  * Isolated preview bridge. Fixed APIs are checked against the byte-matched
  * open-bn English control; no signed script or existing UI source is changed.

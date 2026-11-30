@@ -1,6 +1,3 @@
-/* psbbn-Nexus
- * Copyright (C) 2026 Danny Nunez (dnunezx)
- */
 /* SPDX-License-Identifier: MIT */
 #include "nexus_old_linux.h"
 extern long nx_raw_fstat64(int descriptor,void *buffer);

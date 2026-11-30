@@ -1,6 +1,3 @@
-/* psbbn-Nexus
- * Copyright (C) 2026 Danny Nunez (dnunezx)
- */
 /* SPDX-License-Identifier: MIT
  * Bounded ISO9660 root/SYSTEM.CNF metadata reader, not a game compatibility check.
  * Layout reference: ECMA-119, primary volume descriptor and directory records.

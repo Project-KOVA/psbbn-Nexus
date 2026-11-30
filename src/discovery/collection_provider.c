@@ -1,6 +1,3 @@
-/* psbbn-Nexus
- * Copyright (C) 2026 Danny Nunez (dnunezx)
- */
 /* SPDX-License-Identifier: MIT
  * Publish only complete validated catalogs after the original import finishes.
  * Rows have no launch URI; preview native input also gates their launch button.

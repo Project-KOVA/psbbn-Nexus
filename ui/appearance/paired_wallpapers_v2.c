@@ -1,6 +1,3 @@
-/* psbbn-Nexus
- * Copyright (C) 2026 Danny Nunez (dnunezx)
- */
 /* Repair custom wallpaper composition; Original retains stock world planes. */
 #include "paired_wallpapers.c"
 static struct { int handle; unsigned role; } layers[16];
@@ -41,7 +38,7 @@ int paired_create_plane(void *amx,const int *args) {
 }
 int paired_set_texture(void *amx,const int *args) {
     int index=args[0]==16?layer_index(amx,args[1]):-1;
-    if(index<0)return call_native(PAIR_SET_TEXTURE,amx,args);
+    if(index<0)return call_native(PAIR_PRIOR_TEXTURE,amx,args);
     unsigned role=layers[index].role;
     if(!layer_textures[role])layer_textures[role]=args[2];
     /* POOR reuses texture 1 for both planes; custom themes retain back/front. */

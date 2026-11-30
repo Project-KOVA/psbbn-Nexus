@@ -1,6 +1,3 @@
-/* psbbn-Nexus
- * Copyright (C) 2026 Danny Nunez (dnunezx)
- */
 /* SPDX-License-Identifier: MIT
  * Exact little-endian MIPS o32 Linux 2.4.17 PS2 adapter, not a generic stat ABI.
  */
@@ -13,4 +10,5 @@ struct nx_linux_metadata {
 int nx_linux_fstat64_metadata(int descriptor,struct nx_linux_metadata *metadata);
 int nx_linux_fstat64_size(int descriptor,unsigned long long *size);
 int nx_linux_block_capacity(int descriptor,unsigned long long *size);
+int nx_linux_scsi_block_capacity(int descriptor,unsigned long long *size);
 #endif

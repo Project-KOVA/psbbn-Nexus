@@ -1,6 +1,3 @@
-/* psbbn-Nexus
- * Copyright (C) 2026 Danny Nunez (dnunezx)
- */
 /* Nexus paired bitmap themes. Stock signed background owns motion and fades. */
 #include <stdint.h>
 #include "paired_addresses.h"
@@ -26,6 +23,20 @@ static unsigned read_preference(void) {
     return selected;
 }
 
+static int publish_link(const char *state, const char *pattern, const char *target) {
+    char pending[80];
+    unsigned count=0; do { pending[count]=pattern[count]; } while(pattern[count++]);
+    unsigned pid=(unsigned)wp_syscall(4020,0,0,0);
+    for(unsigned i=1;i<=8;i++) { pending[count-1-i]=(char)('A'+(pid&15)); pid>>=4; }
+    wp_syscall(4010,pending,0,0);
+    int result=wp_syscall(4083,target,pending,0);
+    if(!result) {
+        result=wp_syscall(4038,pending,state,0);
+        if(result) wp_syscall(4010,pending,0,0);
+    }
+    return result;
+}
+
 /* Only these exact local page names may publish an appearance preference. */
 void wallpaper_apply(const char *uri) {
     unsigned n=length(uri,128);
@@ -38,21 +49,14 @@ void wallpaper_apply(const char *uri) {
     unsigned choice=0;
     for(unsigned i=0;i<3;i++) if(n==length(pages[i],128) && equal(uri,pages[i],n)) choice=i+1;
     if(!choice || choice==read_preference()) return;
-    char pending[80]; const char *pattern="/opt0/bn/nexus/appearance/state/.paired-00000000";
-    unsigned count=0; do { pending[count]=pattern[count]; } while(pattern[count++]);
-    unsigned pid=(unsigned)wp_syscall(4020,0,0,0);
-    for(unsigned i=1;i<=8;i++) { pending[count-1-i]=(char)('A'+(pid&15)); pid>>=4; }
-    wp_syscall(4010,pending,0,0);
-    int result=wp_syscall(4083,links[choice-1],pending,0);
+    int result=publish_link("/opt0/bn/nexus/appearance/state/wallpaper-layers",
+                            "/opt0/bn/nexus/appearance/state/.paired-00000000",links[choice-1]);
     if(!result) {
-        result=wp_syscall(4038,pending,"/opt0/bn/nexus/appearance/state/wallpaper-layers",0);
-        if(!result) {
-            selected=choice;
-            /* Original background lifecycle retires cached textures/scripts;
-             * the ensuing original Top Menu page creates CommonBG afresh. */
-            wp_call(PAIR_RETIRE_BG,(void *)(uintptr_t)500,0,0,0);
-            ++paired_wallpaper_debug[1];
-        } else wp_syscall(4010,pending,0,0);
+        selected=choice;
+        /* Original background lifecycle retires cached textures/scripts;
+         * the ensuing original Top Menu page creates CommonBG afresh. */
+        wp_call(PAIR_RETIRE_BG,(void *)(uintptr_t)500,0,0,0);
+        ++paired_wallpaper_debug[1];
     }
     paired_wallpaper_debug[2]=(unsigned)result;
 }

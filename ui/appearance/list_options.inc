@@ -1,12 +1,11 @@
-/* psbbn-Nexus
- * Copyright (C) 2026 Danny Nunez (dnunezx)
- */
-/* List-owned presentation; original signed menu/action scripts own operations. */
-enum { OPT_CLOSED, OPT_ENTER, OPT_OPEN, OPT_EXIT, OPT_NATIVE, OPT_TICKS = 28 };
+/* List owns artwork and the slide. Collections/Favorites uses stock Options. */
+enum { OPT_CLOSED, OPT_ENTER, OPT_OPEN, OPT_EXIT, OPT_NATIVE, OPT_OEM,
+       OPT_TICKS = 28, OPT_POPUP_TIMEOUT = 120 };
 enum { STOCK_OPTION_COUNT = 3, SETTINGS_OPTION = STOCK_OPTION_COUNT };
+enum { OPTION_FAVORITE, OPTION_SETTINGS, OPTION_INFO, OPTION_NAVIGATOR, OPTION_DELETE, OPTION_COUNT };
 static struct {
     int phase, cursor, selected, album, count, key, available;
-    int heading, name, items[STOCK_OPTION_COUNT+1], glow, notice, has_settings;
+    int heading, name, items[OPTION_COUNT], glow, notice, has_settings, oem, reopen;
     int title[TITLE_CELLS], url[TITLE_CELLS];
     int latch, trigger, bridge, popup, menu, menu_choice, sent, dialog, footer;
     unsigned started, buttons, repeat;
@@ -14,7 +13,19 @@ static struct {
 } options;
 
 static int settings_open(void *amx, unsigned held, int carousel, int offset, int *buffer);
-static void settings_carousel_attach(void *amx, const int *args);
+static void settings_popup_attach(void *amx, const int *args);
+
+/* Original signed game Options dispatch uses Navigator=8, Delete=9, Info=10. */
+static int option_action(int row)
+{
+    static const unsigned char actions[] = {7, 7, 10, 8, 9};
+    return actions[row];
+}
+
+static int options_count(void)
+{
+    return options.oem ? 0 : STOCK_OPTION_COUNT+options.has_settings;
+}
 
 static void options_reset(void)
 {
@@ -59,27 +70,26 @@ static int options_identity(int offset, int *buffer)
 
 static void options_objects(void *amx, int show)
 {
-    int ids[] = {options.heading, options.name, options.glow, options.notice,
-                 options.items[0], options.items[1], options.items[2],
-                 show && !options.has_settings ? 0 : options.items[SETTINGS_OPTION]};
+    int ids[] = {options.heading, options.name, options.glow, options.notice};
     for (unsigned i = 0; i < sizeof(ids)/sizeof(ids[0]); ++i)
         if (ids[i]) native(show ? SHOW : HIDE, amx, (int[]){4, ids[i]});
+    for (int i = 0; i < OPTION_COUNT; ++i)
+        if (options.items[i])
+            native(show && i < options_count() ? SHOW : HIDE, amx, (int[]){4, options.items[i]});
 }
 
 static void options_geometry(void *amx, float t)
 {
     float rows = -680*t, art = -340*t, menu = 680*(1-t);
-    if (view.heading) position(amx, view.heading, 56+rows, 104);
     for (int i = 0; i < ROWS; ++i)
-        if (view.rows[i]) position(amx, view.rows[i], 56+rows, 142+i*25);
-    if (view.glow) position(amx, view.glow, 220+rows, 142+(view.selected-view.window_start)*25);
+        if (view.rows[i]) position(amx, view.rows[i], 56+rows, LIST_ROW_Y+i*LIST_ROW_STEP);
+    if (view.glow) position(amx, view.glow, 220+rows, LIST_ROW_Y+(view.selected-view.window_start)*LIST_ROW_STEP);
     if (view.counter) position(amx, view.counter, 584+rows, 390);
-    if (view.cover) position(amx, view.cover, 500+art, 202);
-    if (view.disc) position(amx, view.disc, 500+art, 358);
-    if (view.missing) position(amx, view.missing, 443+art, 202);
+    if (view.cover) position(amx, view.cover, LIST_ART_X+art, LIST_COVER_Y);
+    if (view.missing) position(amx, view.missing, LIST_ART_MESSAGE_X+art, LIST_COVER_Y);
     if (options.heading) position(amx, options.heading, 338+menu, 122);
     if (options.name) position(amx, options.name, 56+menu, 92);
-    for (int i = 0; i <= SETTINGS_OPTION; ++i)
+    for (int i = 0; i < options_count(); ++i)
         if (options.items[i]) position(amx, options.items[i], 338+menu, 182+i*38);
     if (options.glow) position(amx, options.glow, 466+menu, 182+options.cursor*38);
     if (options.notice) position(amx, options.notice, 338+menu, 330);
@@ -88,7 +98,7 @@ static void options_geometry(void *amx, float t)
     list_options_debug[2] = view.window_start;
     list_options_debug[3] = options.cursor;
     list_options_debug[4] = view.cover_tex;
-    list_options_debug[5] = view.shown_disc_tex;
+    list_options_debug[5] = 0;
     list_options_debug[6] = options.started;
     list_options_debug[7] = real(t);
     list_options_debug[8] = view.root;
@@ -101,7 +111,7 @@ static void options_geometry(void *amx, float t)
     list_options_debug[19] = real(56+rows);
     list_options_debug[25] = options.menu;
     list_options_debug[26] = view.cover;
-    list_options_debug[27] = view.disc;
+    list_options_debug[27] = 0;
     list_options_debug[28] = view.selected;
 }
 
@@ -140,21 +150,19 @@ static void options_begin(unsigned held)
         return;
     }
     char path[SETTINGS_PATH_BYTES];
-    options.has_settings = settings_path(options.url, path);
+    options.has_settings = settings_ps1_card_path(options.url,path) || settings_path(options.url, path);
+    options.oem = view.ordered_options;
     options.footer = native(GET_SYSTEM, view.script, (int[]){4, 500});
-    if (!options.heading) {
+    if (!options.name) options.name = label(view.script, 736, 104, 17); /* Offscreen until the slide. */
+    if (!options.oem && !options.heading) {
         options.heading = label(view.script, 1018, 122, 20);
-        options.name = label(view.script, 736, 104, 17); /* Offscreen; geometry sets final Y. */
-        for (int i = 0; i < STOCK_OPTION_COUNT; ++i) options.items[i] = label(view.script, 1018, 182+i*38, 16);
         literal(buffer, "Options"); text(view.script, options.heading, offset);
-        const char *names[] = {"Information", "Add to Navigator Menu", "Delete"};
-        for (int i = 0; i < STOCK_OPTION_COUNT; ++i) {
-            literal(buffer, names[i]); text(view.script, options.items[i], offset);
-        }
     }
-    if (options.has_settings && !options.items[SETTINGS_OPTION]) {
-        options.items[SETTINGS_OPTION] = label(view.script, 1018, 182+SETTINGS_OPTION*38, 16);
-        literal(buffer, "Game Settings"); text(view.script, options.items[SETTINGS_OPTION], offset);
+    const char *legacy[] = {"Information", "Add to Navigator Menu", "Delete", "Game Settings"};
+    for (int i = 0; i < options_count(); ++i) {
+        if (!options.items[i]) options.items[i] = label(view.script, 1018, 182+i*38, 16);
+        literal(buffer, legacy[i]);
+        text(view.script, options.items[i], offset);
     }
     for (int i = 0; i < TITLE_CELLS; ++i) buffer[i] = options.title[i];
     int length = 0;
@@ -170,7 +178,9 @@ static void options_begin(unsigned held)
         native(SET_COLOR, view.script, (int[]){20, options.glow, real(.1f), real(.3f), real(.6f), real(.5f)});
     if (options.notice) { literal(buffer, ""); text(view.script, options.notice, offset); }
     options.phase = OPT_ENTER;
+    view.jump.show_hint = 0;
     options.cursor = options.bridge = options.trigger = options.dialog = 0;
+    options.popup = options.reopen = 0;
     options.buttons = held;
     options.started = collection_ticks();
     options_objects(view.script, 1);
@@ -190,10 +200,42 @@ static void options_close(void)
     options.latch = 1;
 }
 
+/* Stock Options borrows Collection's focus plane outside the popup tree. */
+static void options_focus(void *amx, int show)
+{
+    if (options.phase != OPT_OEM || !valid(amx, view.focus_visual))
+        return;
+    native(show ? SHOW : HIDE, amx, (int[]){4, view.focus_visual});
+    native(show ? SHOW_CHILDREN : HIDE_CHILDREN, amx, (int[]){4, view.focus_visual});
+}
+
+static int options_unavailable(int row)
+{
+    if (!view.ordered_options) return row && !options.available;
+    if (row == OPTION_SETTINGS) return !options.has_settings;
+    return row >= OPTION_NAVIGATOR && (!options.available || settings_library_record(options.url));
+}
+
 static void options_frame(void *amx, unsigned held, int offset, int *buffer)
 {
     unsigned now = collection_ticks(), pressed = held & ~options.buttons;
     options.buttons = held;
+    if (options.phase == OPT_OEM) {
+        /* The main Collection loop resumes after the stock controller and its action return. */
+        if (options.trigger || (options.popup ? valid(amx, options.popup) :
+                                               now-options.started < OPT_POPUP_TIMEOUT)) {
+            options_geometry(amx, 1);
+            return;
+        }
+        options_focus(amx, 0);
+        options.popup = options.dialog = 0;
+        if (options.reopen && options_identity(offset, buffer)) {
+            options.reopen = 0;
+            options.trigger = 1;
+            return;
+        }
+        options_close();
+    }
     if (options.phase == OPT_NATIVE && options.bridge >= 2) {
         /* The original popup exits with a transient zero footer. Keep the
          * pre-Options List mask until its controller resumes normal input. */
@@ -213,7 +255,10 @@ static void options_frame(void *amx, unsigned held, int offset, int *buffer)
         t = t*t*(3-2*t);
         if (options.phase == OPT_EXIT) t = 1-t;
         if (elapsed >= OPT_TICKS) {
-            if (options.phase == OPT_ENTER) options.phase = OPT_OPEN;
+            if (options.phase == OPT_ENTER) {
+                options.phase = options.oem ? OPT_OEM : OPT_OPEN;
+                options.trigger = options.oem;
+            }
             else {
                 options.phase = OPT_CLOSED;
                 options_objects(amx, 0);
@@ -224,7 +269,7 @@ static void options_frame(void *amx, unsigned held, int offset, int *buffer)
         int direction = ((held & DOWN) != 0)-((held & UP) != 0);
         if (direction && ((pressed & (UP|DOWN)) || (int)(now-options.repeat) >= 0)) {
             int next = options.cursor+direction;
-            if (next >= 0 && next < STOCK_OPTION_COUNT+options.has_settings) options.cursor = next;
+            if (next >= 0 && next < options_count()) options.cursor = next;
             options.repeat = now+((pressed & (UP|DOWN)) ? 32 : 10);
         }
         if (pressed & (CANCEL|OPTIONS)) options_close();
@@ -234,7 +279,7 @@ static void options_frame(void *amx, unsigned held, int offset, int *buffer)
             } else if (options.cursor == SETTINGS_OPTION) {
                 if (settings_open(amx, held, 0, offset, buffer)) return;
                 options_notice(amx, "Settings unavailable", offset, buffer);
-            } else if (options.cursor && !options.available) {
+            } else if (options_unavailable(options.cursor)) {
                 options_notice(amx, "Not available for this entry", offset, buffer);
             } else {
                 options.phase = OPT_NATIVE;
@@ -245,19 +290,19 @@ static void options_frame(void *amx, unsigned held, int offset, int *buffer)
             }
         }
     }
-    for (int i = 0; i < STOCK_OPTION_COUNT+options.has_settings; ++i)
+    for (int i = 0; i < options_count(); ++i)
         if (options.items[i]) {
-            float value = i && !options.available ? .45f : i == options.cursor ? 1 : .78f;
+            float value = options_unavailable(i) ? .45f : i == options.cursor ? 1 : .78f;
             color(amx, options.items[i], value, value, value);
         }
     options_geometry(amx, t);
-    if (options.phase == OPT_NATIVE)
+    if (options.phase == OPT_NATIVE || (options.oem && options.phase))
         selector_hide(amx);
     else if (options.phase)
         selector_label(amx, options.items[options.cursor], offset, buffer);
     else if (view.count > 0 && view.selected >= view.window_start)
         selector_label(amx, view.rows[view.selected-view.window_start], offset, buffer);
-    if (options.phase != OPT_NATIVE)
+    if (options.phase != OPT_NATIVE && options.phase != OPT_OEM)
         native(SET_SYSTEM, amx, (int[]){8, 500, options.phase ? 3 : view.catalog_count ? options.footer : 10});
 }
 
@@ -283,12 +328,12 @@ static int options_contains(void *amx, int offset, const char *needle)
 
 static void options_attached(void *amx, const int *args)
 {
-    settings_carousel_attach(amx, args);
-    if (!options.bridge || args[0] != 16 || !find_script(amx, 2788, 89048) ||
+    settings_popup_attach(amx, args);
+    if ((!options.bridge && options.phase != OPT_OEM) || args[0] != 16 || !find_script(amx, 2788, 89048) ||
         native(SCENE, amx, (int[]){4, 0}) != view.owner)
         return;
     int owner = self(amx);
-    if (amx == view.script && args[2] == 864) { /* original std_menu_core public */
+    if (options.bridge && amx == view.script && args[2] == 864) { /* original std_menu_core public */
         options.popup = args[1];
         options.menu = options.sent = 0;
         options.menu_choice = -1;
@@ -301,11 +346,12 @@ static void options_attached(void *amx, const int *args)
             }
         }
         ++list_options_debug[24];
-    } else if (owner == options.popup && args[2] == 408 && args[3] == 424) {
+    } else if (options.bridge && owner == options.popup && args[2] == 408 && args[3] == 424) {
         options.menu = args[1];
     } else if (amx == view.script && (args[3] == 6420 || args[3] == 6652)) {
         /* Original Delete/Navigator dialog is visible over List's left art. */
         options.dialog = 1;
+        options_focus(amx, 1);
         forget(args[1]);
         native(SHOW, amx, (int[]){4, args[1]});
         native(SHOW_CHILDREN, amx, (int[]){4, args[1]});
@@ -367,9 +413,10 @@ static int options_pad(void *amx, const int *args)
         int *level = address(amx, args[1]);
         unsigned held = level ? (unsigned)*level : 0;
         options_zero_pad(amx, args);
-        if (options.trigger && owner == view.album) {
+        if (options.trigger && owner == view.album && edge && level) {
             options.trigger = 0;
-            if (edge && level) *edge = *level = OPTIONS;
+            if (options.oem) options.started = collection_ticks();
+            *edge = *level = OPTIONS;
             ++list_options_debug[14];
         }
         if (!options.phase && !held) options.latch = 0;
@@ -378,18 +425,18 @@ static int options_pad(void *amx, const int *args)
     return 0;
 }
 
-static int options_frozen(void *amx, const int *args)
+static int list_camera_frozen(void *amx, const int *args)
 {
-    return options.phase && (args[1] == view.camera || args[1] == view.target) &&
+    return (options.phase || view.launching) && (args[1] == view.camera || args[1] == view.target) &&
         native(SCENE, amx, (int[]){4, 0}) == view.owner;
 }
 
 int collection_position(void *amx, const int *args)
 {
-    return options_frozen(amx, args) ? 0 : native(SET_POSITION, amx, args);
+    return list_camera_frozen(amx, args) ? 0 : native(SET_POSITION, amx, args);
 }
 
 int collection_move(void *amx, const int *args)
 {
-    return options_frozen(amx, args) ? 0 : native(ANIM_MOVE, amx, args);
+    return list_camera_frozen(amx, args) ? 0 : native(ANIM_MOVE, amx, args);
 }

@@ -3,6 +3,6 @@
  */
 SECTIONS {
     .text 0xa00e00 : { *(.text .text.*) *(.rodata .rodata.*) }
-    .bss 0xa10000 (NOLOAD) : { *(.bss .bss.* COMMON) state_end = .; }
+    .bss 0xa20000 (NOLOAD) : { *(.bss .bss.* COMMON) state_end = .; }
     /DISCARD/ : { *(*) }
 }
