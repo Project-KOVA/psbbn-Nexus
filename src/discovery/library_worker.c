@@ -3,6 +3,7 @@
  */
 #define _GNU_SOURCE 1
 #define _LARGEFILE64_SOURCE 1
+#include "nexus_game_bootstrap.h"
 #include "nexus_library.h"
 #include "nexus_library_policy.h"
 #include "nexus_layout.h"
@@ -134,7 +135,7 @@ static int found(void *context,const char *relative,const struct nx_exfat_file *
 {
     struct scan *s=context;struct probe p;const char *name;char title[NX_TITLE_BYTES];size_t length;
     struct nx_catalog *working=s->core.catalog;const struct nx_record *old;
-    if(file->directory||(strncmp(relative,"DVD/",4)&&strncmp(relative,"CD/",3)))return NX_EX_OK;
+    if(file->directory||!nx_game_path_media(relative))return NX_EX_OK;
     name=strrchr(relative,'/');name=name?name+1:relative;length=strlen(name);
     if(length<5||strcasecmp(name+length-4,".iso"))return NX_EX_OK;
     if(length-4>=sizeof(title))return NX_EX_LIMIT;
