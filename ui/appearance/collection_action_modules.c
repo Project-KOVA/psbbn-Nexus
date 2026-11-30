@@ -1,3 +1,6 @@
+/* psbbn-Nexus
+ * Copyright (C) 2026 Danny Nunez (dnunezx)
+ */
 /* Local Collection action files, loaded through the stock signed-script APIs. */
 #include <stdint.h>
 

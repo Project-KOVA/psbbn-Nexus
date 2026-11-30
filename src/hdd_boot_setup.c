@@ -1,3 +1,6 @@
+/* psbbn-Nexus
+ * Copyright (C) 2026 Danny Nunez (dnunezx)
+ */
 /* SPDX-License-Identifier: MIT
  * One-time HDD boot setting only. No HDD driver or disk-writing API is used.
  * Configuration access follows the pinned OSDMenu installer's CD/DVD API.

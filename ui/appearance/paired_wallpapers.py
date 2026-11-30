@@ -1,3 +1,5 @@
+# psbbn-Nexus
+# Copyright (C) 2026 Danny Nunez (dnunezx)
 """Exact stock texture packing and bounded paired-wallpaper menu changes."""
 import hashlib
 import struct

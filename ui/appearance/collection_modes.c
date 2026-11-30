@@ -1,3 +1,6 @@
+/* psbbn-Nexus
+ * Copyright (C) 2026 Danny Nunez (dnunezx)
+ */
 /* Exclusive native Collection/List presentation modes.
  * PSBBN owns both camera animation and the shared footer button bar.
  * LUNA's classic list/art geometry is a read-only visual reference.

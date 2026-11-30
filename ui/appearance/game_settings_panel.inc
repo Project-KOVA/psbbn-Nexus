@@ -1,3 +1,6 @@
+/* psbbn-Nexus
+ * Copyright (C) 2026 Danny Nunez (dnunezx)
+ */
 /* Shared settings panel. Carousel keeps the signed Options menu alive below it. */
 enum { SETTINGS_CLOSED, SETTINGS_MAIN, SETTINGS_CORE, SETTINGS_DISPLAY, SETTINGS_COMPAT, SETTINGS_UNAVAILABLE, SETTINGS_CARD, SETTINGS_LOGO, SETTINGS_PS1_CARD };
 enum { SETTINGS_MAX_ROWS = 7, SETTINGS_LOGO_ROW = 5 };

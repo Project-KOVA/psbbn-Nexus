@@ -1,3 +1,6 @@
+/* psbbn-Nexus
+ * Copyright (C) 2026 Danny Nunez (dnunezx)
+ */
 /* SPDX-License-Identifier: MIT */
 #include "nexus_block.h"
 int nx_block_capacity(uint64_t bytes,uint32_t sectors,uint64_t *out)

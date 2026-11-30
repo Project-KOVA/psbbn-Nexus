@@ -1,3 +1,6 @@
+/* psbbn-Nexus
+ * Copyright (C) 2026 Danny Nunez (dnunezx)
+ */
 /* Invoked on the PSBBN XML loader's original local page argument. */
 .set noreorder
 .set noat

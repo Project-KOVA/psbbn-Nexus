@@ -1,3 +1,5 @@
+# psbbn-Nexus
+# Copyright (C) 2026 Danny Nunez (dnunezx)
 """Add a physical Disc entry while retaining the original signed game scripts."""
 
 import hashlib

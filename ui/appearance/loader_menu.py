@@ -1,3 +1,5 @@
+# psbbn-Nexus
+# Copyright (C) 2026 Danny Nunez (dnunezx)
 """Default Game Loader submenu using the signed Top Menu's existing links."""
 import re
 from xml.etree import ElementTree as ET

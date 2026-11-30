@@ -1,3 +1,6 @@
+/* psbbn-Nexus
+ * Copyright (C) 2026 Danny Nunez (dnunezx)
+ */
 /* SPDX-License-Identifier: MIT
  * Read-only capacity queries; ioctl values generated from the pinned kernel ABI.
  */

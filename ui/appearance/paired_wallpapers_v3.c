@@ -1,3 +1,6 @@
+/* psbbn-Nexus
+ * Copyright (C) 2026 Danny Nunez (dnunezx)
+ */
 /* Restore stock-message-driven image stages instead of permanent compositing. */
 #define paired_create_plane paired_v2_create_plane
 #define paired_set_texture paired_v2_set_texture

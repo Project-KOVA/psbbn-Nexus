@@ -1,3 +1,6 @@
+/* psbbn-Nexus
+ * Copyright (C) 2026 Danny Nunez (dnunezx)
+ */
 /* SPDX-License-Identifier: MIT */
 #define _GNU_SOURCE 1
 #define _LARGEFILE64_SOURCE 1

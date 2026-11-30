@@ -1,3 +1,6 @@
+/* psbbn-Nexus
+ * Copyright (C) 2026 Danny Nunez (dnunezx)
+ */
 /* SPDX-License-Identifier: MIT: Nexus-owned launch preparation, no execution. */
 #include "nexus_launch.h"
 #include "nexus_layout.h"
