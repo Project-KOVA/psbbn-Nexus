@@ -1,3 +1,6 @@
+/* psbbn-Nexus
+ * Copyright (C) 2026 Danny Nunez (dnunezx)
+ */
 /* SPDX-License-Identifier: MIT
  * Exact little-endian MIPS o32 Linux 2.4.17 PS2 adapter, not a generic stat ABI.
  */

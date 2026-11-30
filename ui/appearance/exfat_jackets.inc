@@ -1,3 +1,6 @@
+/* psbbn-Nexus
+ * Copyright (C) 2026 Danny Nunez (dnunezx)
+ */
 /* The stock carousel and Nexus List share one locally published jacket. */
 #include "../../include/nexus_jacket.h"
 #ifndef NEXUS_PS1_PREVIEW

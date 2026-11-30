@@ -1,3 +1,6 @@
+/* psbbn-Nexus
+ * Copyright (C) 2026 Danny Nunez (dnunezx)
+ */
 /* Original signed focus controller, explicitly anchored to a rendered label. */
 static struct { int object, target; } text_selector;
 volatile unsigned text_selector_debug[8];
