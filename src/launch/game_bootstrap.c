@@ -149,7 +149,7 @@ int nx_game_handoff(const char *token,struct nx_game_target *out,char settings[7
     target.volume_serial=(uint32_t)serial;
     strcpy(target.iso,target.usb?"usb0:/":"ata0:/");strcat(target.iso,p);
     if(!iso(target.iso)||strchr(p,'|'))return 0;
-    target.media=!strncmp(p,"CD/",3)?NX_GAME_MEDIA_CD:!strncmp(p,"DVD/",4)?NX_GAME_MEDIA_DVD:0;
+    target.media=nx_game_path_media(p);
     if(!target.media)return 0;
     strcpy(target.partition,"PP.NEXUS.RUNTIME");*out=target;return 1;
 }

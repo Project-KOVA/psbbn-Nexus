@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#include "nexus_game_bootstrap.h"
 #include "nexus_library.h"
 #include "nexus_sonic_settings.h"
 #include <string.h>
@@ -31,7 +32,7 @@ int nx_library_token(const struct nx_launch_request *r,const char *settings,char
         char c=r->game_id[i];
         if(i<4?(c<'A'||c>'Z'):i==4?c!='_':i==8?c!='.':(c<'0'||c>'9'))return 0;
     }
-    if(strncmp(r->relative_path,"CD/",3)&&strncmp(r->relative_path,"DVD/",4))return 0;
+    if(!nx_game_path_media(r->relative_path))return 0;
     if((r->record_id>=NX_LIBRARY_USB_ID)!=(r->volume.usb!=0)||
        (r->volume.usb&&settings[2]!='1'))return 0;
     append(&b,"NXL2|"); append(&b,settings); append(&b,"|"); append(&b,r->game_id); append(&b,"|");
