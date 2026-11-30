@@ -1,8 +1,8 @@
-/* psbbn-Nexus
- * Copyright (C) 2026 Danny Nunez (dnunezx)
- */
 /* The stock carousel and Nexus List share one locally published jacket. */
 #include "../../include/nexus_jacket.h"
+#ifndef NEXUS_PS1_PREVIEW
+#define NEXUS_PS1_PREVIEW 0
+#endif
 
 #define JACKET_REFRESH_URI "file:/opt0/bn/script/game/nexus-refresh.xml"
 
@@ -25,6 +25,17 @@ static int art_prefix(const char **text,const char *prefix)
     return 1;
 }
 
+static int ps1_jacket_path(const char *path,int has_filename)
+{
+    unsigned i;
+    if(!NEXUS_PS1_PREVIEW || !art_prefix(&path,"file:/opt0/bn/nexus/library/ps1/art/"))return 0;
+    for(i=0;i<16;i++) {
+        char c=*path++;
+        if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return 0;
+    }
+    return (!has_filename || art_prefix(&path,"/jkt_001.png")) && !*path;
+}
+
 static int jacket_key(const char *resource,int carousel,char *key)
 {
     char id[12];
@@ -40,6 +51,12 @@ static int jacket_uri(const char *resource,int carousel,char *uri)
 {
     const char *prefix="file:" NX_JACKET_CACHE "/current/";
     char key[12],*out=uri;
+    if(ps1_jacket_path(resource,carousel)) {
+        while(*resource)*out++=*resource++;
+        prefix=carousel?"":"/jkt_001.png";
+        do {*out++=*prefix;}while(*prefix++);
+        return collection_settings_syscall(4033,(uintptr_t)(uri+5),0,0)==0;
+    }
     if(!jacket_key(resource,carousel,key))return 0;
     while(*prefix)*out++=*prefix++;
     for(unsigned i=0;i<11;i++)*out++=key[i];

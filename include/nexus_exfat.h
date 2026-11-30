@@ -1,6 +1,3 @@
-/* psbbn-Nexus
- * Copyright (C) 2026 Danny Nunez (dnunezx)
- */
 /* SPDX-License-Identifier: MIT */
 #ifndef NEXUS_EXFAT_H
 #define NEXUS_EXFAT_H
@@ -23,6 +20,17 @@ struct nx_exfat {
 typedef int (*nx_exfat_visitor)(void *context,const char *relative,const struct nx_exfat_file *file);
 int nx_exfat_open(struct nx_exfat *volume,const struct nx_reader *input,uint64_t offset,uint64_t length);
 int nx_exfat_read(struct nx_exfat *volume,const struct nx_exfat_file *file,uint64_t offset,void *data,size_t size);
+/* Dedicated streaming owner: caller serializes access to its private volume.
+ * Per-request budgets replace cumulative scan budgets only on this API. */
+struct nx_exfat_cursor {
+    struct nx_exfat_file file;
+    uint32_t cluster,slow,fast;
+    uint64_t index;
+    unsigned cycle_active;
+};
+void nx_exfat_cursor_init(struct nx_exfat_cursor *cursor,const struct nx_exfat_file *file);
+int nx_exfat_cursor_read(struct nx_exfat *volume,struct nx_exfat_cursor *cursor,
+                         uint64_t offset,void *data,size_t size);
 int nx_exfat_walk(struct nx_exfat *volume,nx_exfat_visitor visitor,void *context);
 /* Visit files below an ASCII folder path, with case-insensitive matching. */
 int nx_exfat_walk_under(struct nx_exfat *volume,const char *folder,nx_exfat_visitor visitor,void *context);

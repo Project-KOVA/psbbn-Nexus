@@ -1,14 +1,12 @@
-/* psbbn-Nexus
- * Copyright (C) 2026 Danny Nunez (dnunezx)
- */
 /* SPDX-License-Identifier: MIT */
 #include "nexus_catalog.h"
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
 
-#define HEADER 64u
-#define RECORD 64u
+#ifndef NX_PATH_ONLY
+#define HEADER NX_CATALOG_HEADER_BYTES
+#define RECORD NX_CATALOG_RECORD_BYTES
 static uint32_t get32(const unsigned char *p)
 { return p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24; }
 static uint64_t get64(const unsigned char *p)
@@ -23,6 +21,7 @@ static uint32_t crc(const unsigned char *p,size_t n)
     for(i=0;i<n;i++) { c^=(i>=48&&i<52)?0:p[i];for(b=0;b<8;b++)c=(c>>1)^(0xedb88320u & (0u-(c&1))); }
     return ~c;
 }
+#endif
 int nx_utf8(const char *s,size_t limit)
 {
     size_t at=0;
@@ -53,6 +52,7 @@ int nx_relative_path(const char *s)
     }
     return 1;
 }
+#ifndef NX_PATH_ONLY
 void nx_catalog_free(struct nx_catalog *c)
 { free(c->records);memset(c,0,sizeof(*c)); }
 const char *nx_state_name(uint32_t s)
@@ -68,7 +68,7 @@ static int valid(const struct nx_catalog *c)
     for(i=0;i<c->count;i++) {
         const struct nx_record *r=c->records+i;
         if(!r->id || r->id>=c->next_id || !nx_relative_path(r->path) ||
-            !nx_utf8(r->title,NX_TITLE_BYTES) || !r->title[0] || !nx_utf8(r->game_id,16) ||
+            !nx_utf8(r->title,NX_TITLE_BYTES) || !r->title[0] || !nx_utf8(r->game_id,sizeof(r->game_id)) ||
             !nx_utf8(r->boot_path,NX_BOOT_BYTES) || r->state>NX_UNREADABLE ||
             r->probe_result>NX_ISO_IO || r->stable>2 ||
             (r->state==NX_DISCOVERED && (r->probe_result!=NX_ISO_OK || r->stable!=2)))return 0;
@@ -139,3 +139,4 @@ int nx_catalog_decode(const unsigned char *p,size_t n,struct nx_catalog *c)
 fail:
     nx_catalog_free(c);return -1;
 }
+#endif

@@ -1,6 +1,3 @@
-/* psbbn-Nexus
- * Copyright (C) 2026 Danny Nunez (dnunezx)
- */
 /* SPDX-License-Identifier: MIT */
 #ifndef NEXUS_LAUNCH_H
 #define NEXUS_LAUNCH_H
@@ -18,6 +15,7 @@ struct nx_launch_source {
     char source[NX_SOURCE_BYTES];
     uint64_t disk_bytes, exfat_offset, exfat_bytes, volume_bytes;
     uint32_t serial;
+    unsigned usb;
 };
 /* In-process contract only; do not serialize a C struct as an on-disk ABI. */
 struct nx_launch_request {
@@ -33,5 +31,10 @@ int nx_launch_select(const struct nx_catalog *catalog, uint64_t id,
  * The native receiver must independently revalidate at an eventual launch. */
 int nx_launch_resolve(const struct nx_reader *disk,
     const struct nx_launch_request *request);
+struct nx_hybrid_layout;
+/* Reuse the freshly validated layout and open volume from the same locked
+ * launch operation on a writer-quiesced source. */
+int nx_launch_resolve_volume(struct nx_exfat *volume,
+    const struct nx_hybrid_layout *layout, const struct nx_launch_request *request);
 const char *nx_launch_result_name(int result);
 #endif

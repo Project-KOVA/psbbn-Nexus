@@ -1,13 +1,9 @@
-/* psbbn-Nexus
- * Copyright (C) 2026 Danny Nunez (dnunezx)
- */
 /* SPDX-License-Identifier: MIT
  * Read-only bounded exFAT subset. Layout reference: Microsoft exFAT specification.
  * No on-disk structure is modified. Not a mountable filesystem driver.
  */
 #include "nexus_exfat.h"
 #include <string.h>
-#include <stdio.h>
 
 #define IO_LIMIT (256u*1024u*1024u)
 #define CHAIN_LIMIT 1048576u
@@ -92,6 +88,48 @@ static int stream_read(struct nx_exfat *v,const struct nx_exfat_file *f,uint64_t
 }
 int nx_exfat_read(struct nx_exfat *v,const struct nx_exfat_file *f,uint64_t at,void *data,size_t size)
 {return stream_read(v,f,at,data,size,1);}
+void nx_exfat_cursor_init(struct nx_exfat_cursor *c,const struct nx_exfat_file *f)
+{
+    struct nx_exfat_file file=*f;
+    memset(c,0,sizeof(*c));c->file=file;c->cluster=c->slow=c->fast=file.cluster;c->cycle_active=1;
+}
+int nx_exfat_cursor_read(struct nx_exfat *v,struct nx_exfat_cursor *c,uint64_t at,void *data,size_t size)
+{
+    unsigned char *out=data;size_t done=0;int r;
+    if(size>65536 || at>c->file.length || size>c->file.length-at)return NX_EX_BAD;
+    v->io_bytes=0;v->chain_steps=0;
+    while(done<size){
+        uint64_t pos=at+done,index=pos/v->cluster_bytes,inside=pos%v->cluster_bytes,physical;
+        size_t n=size-done;uint32_t cluster;
+        if(pos>=c->file.valid_length){memset(out+done,0,size-done);break;}
+        if(n>v->cluster_bytes-inside)n=(size_t)(v->cluster_bytes-inside);
+        if(n>c->file.valid_length-pos)n=(size_t)(c->file.valid_length-pos);
+        if(c->file.contiguous){
+            r=locate(v,&c->file,index,&cluster);if(r)return r;
+        }else{
+            if(index<c->index)nx_exfat_cursor_init(c,&c->file);
+            while(c->index<index){
+                r=next_cluster(v,c->cluster,&c->cluster);if(r)return r;
+                ++c->index;
+                if(c->cycle_active){
+                    r=next_cluster(v,c->slow,&c->slow);if(r&&r!=NX_EX_END)return r;
+                    if(r==NX_EX_END){c->cycle_active=0;continue;}
+                    r=next_cluster(v,c->fast,&c->fast);if(r&&r!=NX_EX_END)return r;
+                    if(!r)r=next_cluster(v,c->fast,&c->fast);
+                    if(r&&r!=NX_EX_END)return r;
+                    if(r==NX_EX_END)c->cycle_active=0;
+                    else if(c->slow==c->fast)return NX_EX_BAD;
+                }
+            }
+            cluster=c->cluster;
+        }
+        r=allocated(v,cluster);if(r)return r;
+        physical=(uint64_t)v->heap_sector*v->sector+(uint64_t)(cluster-2u)*v->cluster_bytes+inside;
+        r=raw(v,physical,out+done,n);if(r)return r;
+        done+=n;
+    }
+    return NX_EX_OK;
+}
 static int boot_region(struct nx_exfat *v,unsigned first)
 {
     unsigned char sector[4096];uint32_t sum=0;unsigned s,i;int result;
@@ -257,7 +295,13 @@ static int walk_directory(struct nx_exfat *v,const struct nx_exfat_file *dir,con
         if(!length||secondary!=1+name_entries)return NX_EX_UNSUPPORTED;
         for(i=0;i<name_entries;i++)if(set[64+i*32]!=0xc1||set[65+i*32])return NX_EX_BAD;
         result=utf16_name(set+64,length,name,sizeof(name));if(result)return result;
-        if(snprintf(relative,sizeof(relative),"%s%s%s",prefix,*prefix?"/":"",name)>=(int)sizeof(relative)||!nx_relative_path(relative))return NX_EX_LIMIT;
+        {
+            size_t a=strlen(prefix),b=strlen(name),slash=a?1u:0u;
+            if(a+slash+b>=sizeof(relative))return NX_EX_LIMIT;
+            memcpy(relative,prefix,a);if(slash)relative[a]='/';
+            memcpy(relative+a+slash,name,b+1);
+        }
+        if(!nx_relative_path(relative))return NX_EX_LIMIT;
         memset(&file,0,sizeof(file));file.cluster=le32(set+52);file.length=le64(set+56);file.valid_length=le64(set+40);
         file.contiguous=(set[33]&2)!=0;file.directory=(le16(set+4)&16)!=0;
         file.modified_token=((uint64_t)le32(set+12)<<16)|((uint64_t)set[21]<<8)|set[23];

@@ -1,19 +1,29 @@
-/* psbbn-Nexus
- * Copyright (C) 2026 Danny Nunez (dnunezx)
- */
 /* SPDX-License-Identifier: MIT */
 #ifndef NEXUS_CATALOG_H
 #define NEXUS_CATALOG_H
 #include <stddef.h>
 #include <stdint.h>
 
-#ifndef NX_MAX_RECORDS
-#define NX_MAX_RECORDS 4096u
-#endif
 #define NX_PATH_BYTES 1024u
 #define NX_TITLE_BYTES 256u
 #define NX_BOOT_BYTES 256u
 #define NX_SOURCE_BYTES 64u
+#define NX_CATALOG_GAME_ID_BYTES 16u
+#define NX_CATALOG_HEADER_BYTES 64u
+#define NX_CATALOG_RECORD_BYTES 64u
+
+#define NX_LIBRARY_MAX_RECORDS 777u
+#ifdef NX_LIBRARY_CATALOG
+#define NX_MAX_RECORDS NX_LIBRARY_MAX_RECORDS
+/* Each row can store all four strings at their full capacity, including NULs. */
+#define NX_MAX_CATALOG_BYTES (NX_CATALOG_HEADER_BYTES + NX_SOURCE_BYTES + \
+    NX_LIBRARY_MAX_RECORDS * (NX_CATALOG_RECORD_BYTES + NX_PATH_BYTES + \
+        NX_TITLE_BYTES + NX_CATALOG_GAME_ID_BYTES + NX_BOOT_BYTES))
+#endif
+
+#ifndef NX_MAX_RECORDS
+#define NX_MAX_RECORDS 4096u
+#endif
 #ifndef NX_MAX_CATALOG_BYTES
 #define NX_MAX_CATALOG_BYTES (16u * 1024u * 1024u)
 #endif
@@ -26,14 +36,14 @@ struct nx_reader {
     int (*read_at)(void *context, uint64_t offset, void *buffer, size_t size);
 };
 struct nx_iso_info {
-    char game_id[16];
+    char game_id[NX_CATALOG_GAME_ID_BYTES];
     char boot_path[NX_BOOT_BYTES];
     uint64_t bytes_read;
 };
 struct nx_record {
     uint64_t id, size, mtime_ns;
     uint32_t state, probe_result, stable;
-    char path[NX_PATH_BYTES], title[NX_TITLE_BYTES], game_id[16], boot_path[NX_BOOT_BYTES];
+    char path[NX_PATH_BYTES], title[NX_TITLE_BYTES], game_id[NX_CATALOG_GAME_ID_BYTES], boot_path[NX_BOOT_BYTES];
 };
 struct nx_catalog {
     uint64_t generation, next_id;

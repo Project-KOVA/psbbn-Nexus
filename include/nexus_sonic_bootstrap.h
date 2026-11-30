@@ -1,6 +1,3 @@
-/* psbbn-Nexus
- * Copyright (C) 2026 Danny Nunez (dnunezx)
- */
 /* SPDX-License-Identifier: MIT. First fixed-title native adapter, no disk writes. */
 #ifndef NEXUS_SONIC_BOOTSTRAP_H
 #define NEXUS_SONIC_BOOTSTRAP_H

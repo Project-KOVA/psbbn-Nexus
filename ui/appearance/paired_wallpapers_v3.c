@@ -1,12 +1,12 @@
-/* psbbn-Nexus
- * Copyright (C) 2026 Danny Nunez (dnunezx)
- */
 /* Restore stock-message-driven image stages instead of permanent compositing. */
 #define paired_create_plane paired_v2_create_plane
 #define paired_set_texture paired_v2_set_texture
 #include "paired_wallpapers_v2.c"
 #undef paired_create_plane
 #undef paired_set_texture
+#ifndef PAIRED_STAGE_SET_TEXTURE
+#define PAIRED_STAGE_SET_TEXTURE paired_set_texture
+#endif
 
 static unsigned wallpaper_stage;
 volatile unsigned paired_stage_history[24];
@@ -27,7 +27,7 @@ int paired_create_plane(void *amx,const int *args) {
     if(prior_owner!=layer_owner)record_stage(0,0);
     return result;
 }
-int paired_set_texture(void *amx,const int *args) {
+int PAIRED_STAGE_SET_TEXTURE(void *amx,const int *args) {
     int result=paired_v2_set_texture(amx,args);
     int index=args[0]==16?layer_index(amx,args[1]):-1;
     if(index<0)return result;

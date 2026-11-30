@@ -1,11 +1,8 @@
-# psbbn-Nexus
-# Copyright (C) 2026 Danny Nunez (dnunezx)
 """Exact stock texture packing and bounded paired-wallpaper menu changes."""
 import hashlib
 import struct
 from PIL import Image
-
-TOP_SHA = '1d557f6094878d8c16a636abd1535cc6f2a11fe773711f755021e3be178ee093'
+from wallpaper_pages import TOP_SHA
 from xml.etree import ElementTree as ET
 
 THEMES={'original':'Original','nebula':'Crystal Nebula','eclipse':'Nexus Eclipse'}

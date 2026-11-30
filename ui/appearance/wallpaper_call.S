@@ -1,6 +1,3 @@
-/* psbbn-Nexus
- * Copyright (C) 2026 Danny Nunez (dnunezx)
- */
 .set noreorder
 .include "wallpaper_addresses.inc"
 .text
