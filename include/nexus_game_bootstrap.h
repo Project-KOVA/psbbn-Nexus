@@ -8,6 +8,20 @@
 enum { NX_GAME_PARTITION_BYTES = 33, NX_GAME_ISO_BYTES = 240,
        NX_GAME_ID_BYTES = 12, NX_GAME_STOCK_ARGC = 5,
        NX_GAME_MEDIA_CD = 0x12, NX_GAME_MEDIA_DVD = 0x14 };
+
+/* Classify the first component without changing the path used to open the ISO. */
+static inline unsigned nx_game_path_media(const char *path)
+{
+    if ((path[0] == 'C' || path[0] == 'c') &&
+        (path[1] == 'D' || path[1] == 'd') && path[2] == '/')
+        return NX_GAME_MEDIA_CD;
+    if ((path[0] == 'D' || path[0] == 'd') &&
+        (path[1] == 'V' || path[1] == 'v') &&
+        (path[2] == 'D' || path[2] == 'd') && path[3] == '/')
+        return NX_GAME_MEDIA_DVD;
+    return 0;
+}
+
 struct nx_game_target {
     uint64_t bytes;
     unsigned media, usb;
