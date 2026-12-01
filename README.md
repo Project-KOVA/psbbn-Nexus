@@ -1,8 +1,8 @@
 # PSBBN Nexus
 
-PSBBN Nexus takes PlayStation Broadband Navigator forward with a Game Collection the PlayStation 2 manages itself. The original animated dashboard now handles game discovery, registration and per-title settings, from the cover in the Carousel to the core that launches the game.
+Nexus represents a new direction for the PlayStation Broadband Navigator, with a vision for what comes next. Building upon the foundations of the original, Nexus introduces new possibilities in functionality, accessibility, and customization while preserving the distinctive experience of the PlayStation 2. Nexus replaces individual APA launcher partitions with a single shared runtime, reducing partition overhead and simplifying library management. Game Collection becomes a persistent, self-managed library, with game discovery, registration, and configuration handled directly within the Navigator. Simply copy your ISO files into the CD or DVD folders and refresh the library on the console. No specialized game installation utilities, manual launcher partition management, or PC-side Game Collection rebuilding.
 
-**In development for fat PlayStation 2 consoles.** The December adapter prerelease includes separate system images for the official Sony Network Adapter and third-party internal HDD/SATA adapters. [Download the adapter preview](https://github.com/Project-KOVA/psbbn-Nexus/releases/tag/adapter-preview-2026-12-01)
+Nexus supports the official Sony Network Adapter and third-party internal HDD/SATA adapters. The December RC7 release includes separate system images for each. [Download](https://github.com/Project-KOVA/psbbn-Nexus/releases/tag/adapter-preview-2026-12-01) 
 
 [Game Collection](#game-collection) · [Technology](#technology) · [Nexus Manager](#orbitps2-manager) · [Getting started](#getting-started) · [Credits](#credits-and-license)
 
