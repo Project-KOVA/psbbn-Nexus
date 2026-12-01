@@ -162,7 +162,7 @@ Contributions are welcome in hardware testing, compatibility research, preservat
 ### Libraries, desktop tools and emulation
 
 - **The PS2DEV community** maintains the toolchain and SDK used to build native PS2 components, including the DEV9 and ATA modules for internal storage. **ChaN’s FatFs** supplies filesystem code used by the loading stack. [PS2DEV toolchain](https://github.com/ps2dev/ps2dev) · [PS2SDK](https://github.com/ps2dev/ps2sdk) · [FatFs](https://elm-chan.org/fsw/ff/)
-- **SQLite** provides the database engine behind the Navigator’s game records. Nexus uses SQLite 2 to publish the catalog in the format the dashboard reads. **The minimp3 contributors** provide the decoder used by the Music Channel’s MP3 player. [SQLite](https://sqlite.org/) · [minimp3](https://github.com/lieff/minimp3)
+- **SQLite** provides the database engine. **The minimp3 contributors** provide the decoder used by the Music Channel’s MP3 player. [SQLite](https://sqlite.org/) · [minimp3](https://github.com/lieff/minimp3)
 - **Luden02 and the OrbitPS2 Manager contributors** developed the desktop library manager. **dnunezx’s LUNA Edition** is the base for the Nexus Manager integration shown in this README. [OrbitPS2 Manager](https://github.com/Luden02/OrbitPS2-Manager) · [OrbitPS2 Manager – LUNA Edition](https://github.com/dnunezx/OrbitPS2-Manager-LUNA-edition)
 - **The PCSX2 team** develops the emulator used to test dashboard navigation and capture the Nexus previews in this README. [PCSX2](https://github.com/PCSX2/pcsx2)
 
