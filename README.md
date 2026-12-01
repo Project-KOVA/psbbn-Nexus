@@ -124,8 +124,8 @@ The **OSDMenu MBR** boots Nexus directly from the internal drive. **Triangle** a
 
 Choose the ZIP for your adapter. Extract it into its own folder and keep the image, manifest and exFAT template together for Nexus Manager.
 
-- [Official Sony Network Adapter · IGR v02](https://github.com/Project-KOVA/psbbn-Nexus/releases/download/adapter-preview-2026-12-01/PSBBN-Nexus-Official-Sony-Network-Adapter-IGR-v02.zip)
-- [Third-party internal HDD/SATA adapter · v20](https://github.com/Project-KOVA/psbbn-Nexus/releases/download/adapter-preview-2026-12-01/PSBBN-Nexus-Third-Party-HDD-SATA-v20.zip)
+- [Official Sony Network Adapter ](https://github.com/Project-KOVA/psbbn-Nexus/releases/download/adapter-preview-2026-12-01/PSBBN-Nexus-Official-Sony-Network-Adapter-IGR-v02.zip)
+- [Third-party internal HDD/SATA adapter ](https://github.com/Project-KOVA/psbbn-Nexus/releases/download/adapter-preview-2026-12-01/PSBBN-Nexus-Third-Party-HDD-SATA-v20.zip)
 
 ### Installation and library setup
 
