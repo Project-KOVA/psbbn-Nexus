@@ -2,7 +2,7 @@
 
 PSBBN Nexus takes PlayStation Broadband Navigator forward with a Game Collection the PlayStation 2 manages itself. The original animated dashboard now handles game discovery, registration and per-title settings, from the cover in the Carousel to the core that launches the game.
 
-**In development for fat PlayStation 2 consoles.** Separate system images are planned for the official Sony Network Adapter and third-party internal HDD/SATA adapters.
+**In development for fat PlayStation 2 consoles.** The December adapter prerelease includes separate system images for the official Sony Network Adapter and third-party internal HDD/SATA adapters. [Download the adapter preview](https://github.com/Project-KOVA/psbbn-Nexus/releases/tag/adapter-preview-2026-12-01)
 
 [Game Collection](#game-collection) · [Technology](#technology) · [Nexus Manager](#orbitps2-manager) · [Getting started](#getting-started) · [Credits](#credits-and-license)
 
@@ -122,10 +122,10 @@ The **OSDMenu MBR** boots Nexus directly from the internal drive. **Triangle** a
 
 ## Getting started
 
-Two system images are planned for fat PlayStation 2 consoles. Each adapter has its own package, and both use the same Windows manager.
+Choose the ZIP for your adapter. Extract it into its own folder and keep the image, manifest and exFAT template together for Nexus Manager.
 
-- **Official Sony Network Adapter**
-- **Third-party HDD/SATA adapter**
+- [Official Sony Network Adapter · IGR v02](https://github.com/Project-KOVA/psbbn-Nexus/releases/download/adapter-preview-2026-12-01/PSBBN-Nexus-Official-Sony-Network-Adapter-IGR-v02.zip)
+- [Third-party internal HDD/SATA adapter · v20](https://github.com/Project-KOVA/psbbn-Nexus/releases/download/adapter-preview-2026-12-01/PSBBN-Nexus-Third-Party-HDD-SATA-v20.zip)
 
 ### Installation and library setup
 
