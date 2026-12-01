@@ -1,3 +1,0 @@
-[submodule "kernel/upstream"]
-	path = kernel/upstream
-	url = https://github.com/CosmicScale/PSBBN-Definitive-Patch-Kernel.git
