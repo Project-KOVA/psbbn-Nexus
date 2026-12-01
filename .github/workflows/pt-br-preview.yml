@@ -1,0 +1,39 @@
+name: Build Portuguese images
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.adapter }} · pt-BR
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        adapter: [Third-Party-HDD-SATA-v20, Official-Sony-Network-Adapter-IGR-v02]
+    env:
+      PROFILE: ${{ matrix.adapter }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Download the pinned English adapter ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download adapter-preview-2026-12-01 \
+            --repo "$GITHUB_REPOSITORY" --pattern "PSBBN-Nexus-$PROFILE.zip" --dir "$RUNNER_TEMP"
+      - name: Translate the menus and verify the Manager package
+        run: |
+          set -o pipefail
+          python3 tools/installer/pt_br_preview.py "$PROFILE" \
+            "$RUNNER_TEMP/PSBBN-Nexus-$PROFILE.zip" "$RUNNER_TEMP/output" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload the verified preview ZIP
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: ${{ runner.temp }}/output/*.zip
+          archive: false
+          retention-days: 7
+          if-no-files-found: error
