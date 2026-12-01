@@ -20,7 +20,7 @@ Nexus pairs the native APA system partitions with an exFAT volume for games, app
 
 <p align="center">
   <img src="docs/screenshots/game-collection.gif" alt="Four Game Collection screens showing Soulcalibur II in Carousel, the A–Z picker, the twelve-row List and title Options" width="640"><br>
-  <em>Game Collection in PCSX2, captured from the third-party adapter preview with 15 display-only titles.</em>
+ 
 </p>
 
 View each screen at full resolution. [Carousel](docs/screenshots/collection-carousel.png) · [A–Z picker](docs/screenshots/collection-letter-jump.png) · [List](docs/screenshots/collection-list.png) · [List Options](docs/screenshots/collection-list-options.png)
@@ -62,7 +62,7 @@ The **Apps Channel** indexes homebrew on the internal exFAT volume and in either
   <img src="docs/screenshots/apps-channel.png" alt="Apps Channel selected in the Navigator’s channel browser" width="480">
 </p>
 
-The **Music Channel** has an MP3 playback preview built around the original player.
+The **Music Channel** has an MP3 playback preview built around the original player. Coming soon. 
 
 ### Customize
 
