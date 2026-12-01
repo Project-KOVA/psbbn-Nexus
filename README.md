@@ -44,9 +44,9 @@ Profiles cover loader selection, compatibility modes, display presets, the PS2 s
 | --- | --- |
 | ![Soulcalibur II Options with Add to Favorites, Game Settings, Information and Add to Navigator Menu](docs/screenshots/collection-carousel-options.png) | ![Soulcalibur II Game Settings with Core, Display, Compatibility, Memory Card, in-game return and PS2 logo controls](docs/screenshots/collection-game-settings.png) |
 
-### Original PlayStation games
+### PlayStation 1 games
 
-Experimental PlayStation support registers **VCD** files in the same catalog, with Favorites and a jewel-case frame for each title.
+Experimental PlayStation support registers **VCD** files in the same catalog, with Favorites and a jewel-case frame for each title. WIP
 
 ## Channels and customization
 
