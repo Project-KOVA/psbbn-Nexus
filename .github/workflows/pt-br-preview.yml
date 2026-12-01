@@ -12,7 +12,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        adapter: [Third-Party-HDD-SATA-v20, Official-Sony-Network-Adapter-IGR-v02]
+        include:
+          - adapter: Third-Party-HDD-SATA-v20
+            asset: '815938981'
+          - adapter: Official-Sony-Network-Adapter-IGR-v02
+            asset: '815938985'
     env:
       PROFILE: ${{ matrix.adapter }}
     steps:
@@ -22,9 +26,10 @@ jobs:
       - name: Download the pinned English adapter ZIP
         env:
           GH_TOKEN: ${{ github.token }}
+          ASSET_ID: ${{ matrix.asset }}
         run: |
-          gh release download adapter-preview-2026-12-01 \
-            --repo "$GITHUB_REPOSITORY" --pattern "PSBBN-Nexus-$PROFILE.zip" --dir "$RUNNER_TEMP"
+          gh api -H 'Accept: application/octet-stream' \
+            "repos/$GITHUB_REPOSITORY/releases/assets/$ASSET_ID" > "$RUNNER_TEMP/PSBBN-Nexus-$PROFILE.zip"
       - name: Translate the menus and verify the Manager package
         run: |
           set -o pipefail
