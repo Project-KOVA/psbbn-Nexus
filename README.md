@@ -168,6 +168,9 @@ Contributions are welcome in hardware testing, compatibility research, preservat
 
 ### License
 
-Original Nexus code uses the MIT License where indicated. Third-party components retain their own licenses and notices. Original Sony software and assets remain the property of their respective rights holders. [MIT License](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md)
+Copyright (C) 2026 Danny Nunez (dnunezx) and PSBBN-Nexus contributors.
+Licensed under the Academic Free License version 3.0.
+
+AFL-3.0 applies to original Nexus work unless a file specifies a different license. Files marked MIT use the MIT License. Third-party components retain their own licenses and notices. Original Sony software and assets remain the property of their respective rights holders. [Academic Free License 3.0](LICENSE) · [MIT License](licenses/Nexus-MIT.txt) · [Third-party notices](THIRD-PARTY-NOTICES.md)
 
 PSBBN Nexus is an independent community project. Sony Interactive Entertainment has no affiliation with or endorsement of PSBBN Nexus. PlayStation, PlayStation 2 and PlayStation Broadband Navigator are trademarks of their respective owners.
