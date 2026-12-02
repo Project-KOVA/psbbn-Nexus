@@ -18,9 +18,9 @@ static unsigned paeth(unsigned a,unsigned b,unsigned c)
     if(pc<0)pc=-pc;
     return pa<=pb&&pa<=pc?a:pb<=pc?b:c;
 }
-static unsigned char *decode(const unsigned char *data,size_t bytes,unsigned *w,unsigned *h)
+static unsigned char *decode(const unsigned char *data,size_t bytes,unsigned *side)
 {
-    unsigned channels=0,width=0,height=0,y,x;size_t at=8,used=0,stride,total;
+    unsigned channels=0,width=0,y,x;size_t at=8,used=0,stride,total;
     unsigned char *packed=NULL,*raw=NULL,*rgba=NULL;int done=0,started=0,ended=0;
     if(!data||bytes<45||bytes>NX_PS1_PNG_MAX||memcmp(data,"\211PNG\r\n\032\n",8))return NULL;
     packed=malloc(bytes);if(!packed)return NULL;
@@ -29,8 +29,8 @@ static unsigned char *decode(const unsigned char *data,size_t bytes,unsigned *w,
         if(n>bytes-at-12||crc32(0,type,n+4)!=big(p+n))goto end;
         if(at==8) {
             if(n!=13||memcmp(type,"IHDR",4)||p[8]!=8||p[10]||p[11]||p[12])goto end;
-            width=big(p);height=big(p+4);channels=p[9]==2?3:p[9]==6?4:0;
-            if(!channels||!width||width>512||!height||height>512)goto end;
+            width=big(p);channels=p[9]==2?3:p[9]==6?4:0;
+            if(!channels||!width||width>512||big(p+4)!=width)goto end;
         } else if(!memcmp(type,"IDAT",4)) {
             if(ended||n>bytes-used)goto end;
             memcpy(packed+used,p,n);used+=n;started=1;
@@ -44,11 +44,11 @@ static unsigned char *decode(const unsigned char *data,size_t bytes,unsigned *w,
         at+=(size_t)n+12;
     }
     if(!done)goto end;
-    stride=(size_t)width*channels;total=(stride+1)*height;
+    stride=(size_t)width*channels;total=(stride+1)*width;
     raw=malloc(total);if(!raw)goto end;
     {unsigned long length=(unsigned long)total;if(uncompress(raw,&length,packed,(unsigned long)used)||length!=total)goto end;}
-    rgba=malloc((size_t)width*height*4);if(!rgba)goto end;
-    for(y=0;y<height;y++) {
+    rgba=malloc((size_t)width*width*4);if(!rgba)goto end;
+    for(y=0;y<width;y++) {
         unsigned char *row=raw+y*(stride+1)+1,*prior=y?row-stride-1:NULL;unsigned filter=row[-1];
         if(filter>4)goto bad_rgba;
         for(x=0;x<stride;x++) {
@@ -60,7 +60,7 @@ static unsigned char *decode(const unsigned char *data,size_t bytes,unsigned *w,
             memcpy(target,row+x*channels,3);target[3]=channels==4?row[x*channels+3]:255;
         }
     }
-    *w=width;*h=height;free(raw);free(packed);return rgba;
+    *side=width;free(raw);free(packed);return rgba;
 bad_rgba:free(rgba);rgba=NULL;
 end:free(raw);free(packed);return NULL;
 }
@@ -71,22 +71,17 @@ static size_t chunk(unsigned char *out,const char *type,const unsigned char *dat
 }
 int nx_ps1_frame_png(const void *frame,size_t frame_bytes,const void *cover,size_t cover_bytes,unsigned char **out,size_t *bytes)
 {
-    unsigned width,height,longest,draw_w,draw_h,left,top,x,y;unsigned char *rgba=NULL,*art=NULL,*rows=NULL,*compressed=NULL,*png=NULL;
+    unsigned side=0,width=0,x,y;unsigned char *rgba=NULL,*art=NULL,*rows=NULL,*compressed=NULL,*png=NULL;
     size_t raw_bytes=256u*(256u*4u+1u),at;unsigned long packed=NX_PS1_PNG_MAX;unsigned char ihdr[13]={0};int result=-1;
     if(!out||!bytes)return -1;
     *out=NULL;*bytes=0;
-    rgba=decode(frame,frame_bytes,&width,&height);if(!rgba||width!=256||height!=256)goto end;
-    art=decode(cover,cover_bytes,&width,&height);if(!art)goto end;
+    rgba=decode(frame,frame_bytes,&side);if(!rgba||side!=256)goto end;
+    art=decode(cover,cover_bytes,&width);if(!art)goto end;
     /* Same cover rectangle as the pinned installer: 197x197 at +42+27.
      * Nearest sampling is deliberate: bounded refresh cost, no floating point. */
-    longest=width>height?width:height;
-    draw_w=(width*197+longest/2)/longest;draw_h=(height*197+longest/2)/longest;
-    if(!draw_w)draw_w=1;
-    if(!draw_h)draw_h=1;
-    left=42+(197-draw_w)/2;top=27+(197-draw_h)/2;
-    for(y=0;y<draw_h;y++)for(x=0;x<draw_w;x++) {
-        const unsigned char *s=art+((size_t)(y*height/draw_h)*width+x*width/draw_w)*4;
-        unsigned char *d=rgba+((size_t)(y+top)*256+x+left)*4;unsigned k,a=s[3],da=d[3],den=a*255+da*(255-a);
+    for(y=0;y<197;y++)for(x=0;x<197;x++) {
+        const unsigned char *s=art+((size_t)(y*width/197)*width+x*width/197)*4;
+        unsigned char *d=rgba+((size_t)(y+27)*256+x+42)*4;unsigned k,a=s[3],da=d[3],den=a*255+da*(255-a);
         for(k=0;k<3;k++)d[k]=den?(unsigned char)((s[k]*a*255+d[k]*da*(255-a)+den/2)/den):0;
         d[3]=(unsigned char)((den+127)/255);
     }
