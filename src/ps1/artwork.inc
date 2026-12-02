@@ -20,24 +20,25 @@ static unsigned artwork(struct nx_exfat *volume,const struct nx_ps1_catalog *cat
     source=malloc(NX_PS1_PNG_MAX);if(!source)goto end;
     for(i=0;i<catalog->count;i++) {
         const struct nx_ps1_record *r=catalog->records+i;char folder[64],name[80],input[64];struct nx_exfat_file file,after;
-        const unsigned char *png=frame;size_t bytes=frame_bytes;int framed=0;
+        static const char *const formats[]={"ART/PSBBN/%s.png","ART/%s_COV.png"};
+        const unsigned char *png=frame;size_t bytes=frame_bytes;unsigned k;
         snprintf(folder,sizeof(folder),"art/%016llx",(unsigned long long)r->id);
         snprintf(name,sizeof(name),"%s/jkt_001.png",folder);
         if(directory(folder))continue;
-        if(r->state!=NX_MISSING&&r->serial[0]) {
-            snprintf(input,sizeof(input),"ART/%s_COV.png",r->serial);
+        for(k=0;r->state!=NX_MISSING&&r->serial[0]&&k<sizeof(formats)/sizeof(formats[0]);++k) {
+            snprintf(input,sizeof(input),formats[k],r->serial);
             if(!nx_ps1_file_find(volume,input,&file)&&file.length<=NX_PS1_PNG_MAX&&file.length>=45&&
                !nx_exfat_read(volume,&file,0,source,(size_t)file.length)) {
                 volume->cached_fat_sector=UINT32_MAX;
                 if(!nx_ps1_file_find(volume,input,&after)&&after.cluster==file.cluster&&after.length==file.length&&
                    after.modified_token==file.modified_token&&after.contiguous==file.contiguous&&
                    !nx_ps1_frame_png(frame,frame_bytes,source,(size_t)file.length,&composite,&composite_bytes)) {
-                    png=composite;bytes=composite_bytes;framed=1;
+                    png=composite;bytes=composite_bytes;break;
                 }
             }
         }
         if(!read_state(name,&old,&old_bytes,NX_PS1_PNG_MAX)) {
-            if(!framed||(old_bytes==bytes&&!memcmp(old,png,bytes))){free(old);old=NULL;free(composite);composite=NULL;done++;continue;}
+            if(old_bytes==bytes&&!memcmp(old,png,bytes)){free(old);old=NULL;free(composite);composite=NULL;done++;continue;}
             free(old);old=NULL;
         }
         if(!store(name,png,bytes))done++;
