@@ -87,5 +87,39 @@ int nx_vmc_create_ps1_pair(const FATFS *volume, unsigned char workspace[2 * NX_V
             return NX_VMC_CREATE_PENDING;
 
     /* Publish both slots together. Keep staging on an uncertain write or rename. */
+#ifdef NX_VMC_CONSOLE_TRANSACTION
+    nx_vmc_begin_publish();
+#endif
     return f_rename(pending, published) == FR_OK ? NX_VMC_CREATED : NX_VMC_CREATE_PENDING;
 }
+
+#ifdef NX_VMC_CONSOLE_TRANSACTION
+int nx_vmc_provision_ps1_pair(const FATFS *volume, unsigned char workspace[2 * NX_VMC_CREATE_CHUNK])
+{
+    static const char *const staging[] = {
+        "0:" NX_PS1_SHARED_DIR "/card0.new", "0:" NX_PS1_SHARED_DIR "/card1.new"
+    };
+    unsigned int slot, missing = 0;
+    FILINFO info;
+
+    if (!volume || volume->fs_type != FS_EXFAT || !workspace ||
+        !ensure_directory("0:/POPS") || !ensure_directory("0:/POPS/CARDS") ||
+        !ensure_directory(published)) return NX_VMC_CREATE_IO;
+
+    for (slot = 0; slot < 2; ++slot) {
+        FRESULT result = f_stat(published_cards[slot], &info);
+        if (result == FR_NO_FILE) missing |= 1u << slot;
+        else if (result != FR_OK || !valid_card(published_cards[slot])) return NX_VMC_CREATE_PENDING;
+    }
+    if (!missing) return NX_VMC_CREATE_EXISTS;
+
+    for (slot = 0; slot < 2; ++slot)
+        if ((missing & (1u << slot)) && !blank_card(staging[slot], workspace, workspace + NX_VMC_CREATE_CHUNK))
+            return NX_VMC_CREATE_PENDING;
+    nx_vmc_begin_publish();
+    for (slot = 0; slot < 2; ++slot)
+        if ((missing & (1u << slot)) && f_rename(staging[slot], published_cards[slot]) != FR_OK)
+            return NX_VMC_CREATE_PENDING;
+    return NX_VMC_CREATED;
+}
+#endif

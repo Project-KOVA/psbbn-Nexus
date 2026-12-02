@@ -10,3 +10,7 @@
 - The OPL binding adapts LUNA's ATA launcher under [AFL-3.0](licenses/Neutrino-AFL-3.0.txt). The PS2 core return hooks preserve their original licenses and notices.
 
 - The MMCE kernel builder uses the separately supplied PSBBN-MMCE source at revision `a141be72790a5a03b1a2f8349aad224df899abc2`. The Linux configuration and dual-storage kernel patch are covered by the [GPL-2.0 license](licenses/Linux-COPYING).
+
+Music Channel uses minimp3 revision `48e3a085f0e1a99446b34614e1e7f17f09dc2e82` under [CC0](vendor/minimp3/LICENSE) and the SQLite 2.7.2 interface. The card worker uses FatFs from the matching PsxCore build. Those dependencies retain their upstream terms.
+
+The MMCE saved-library preview uses the pinned MMCE reference sources for its card driver. Install `mmce/refresh-all.sh` as `/opt0/bn/nexus/library/refresh-all` in a matching preview. Normal startup loads the saved catalog. Selecting Refresh Library queries the card. The v05 console refresh and reboot check is pending.

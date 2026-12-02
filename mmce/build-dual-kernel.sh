@@ -10,6 +10,7 @@ inputs=$(cd -- "$2" && pwd)
 repo=$(cd -- "$(dirname -- "$0")/.." && pwd)
 binutils=${NEXUS_KERNEL_BINUTILS_DIR:-/opt/psbbn-binutils}
 out=$repo/build/mmce-dual-kernel-v01
+if [ "${NEXUS_MMCE_LIVE_LIBRARY:-0}" = 1 ]; then out=$repo/build/mmce-library-kernel-v05; fi
 test ! -e "$out/vmlinux"
 mkdir -p "$out"
 
@@ -50,6 +51,11 @@ find "$src" -type f -exec perl -e '
     }' {} +
 
 cp "$reference/kernel/psbbn_mmce.c" "$reference/include/block_rpc.h" "$src/drivers/block/"
+if [ "${NEXUS_MMCE_LIVE_LIBRARY:-0}" = 1 ]; then
+    cp "$repo/mmce/linux_card_browse.h" "$repo/include/nexus_mmce_browse.h" "$src/drivers/block/"
+    sed -i '/^static int block_ioctl/i #include "linux_card_browse.h"' "$src/drivers/block/psbbn_mmce.c"
+    sed -i '/if (minor >= MMCE_MINORS) return -ENODEV;/a\    if (cmd == NX_MMCE_IOCTL) return minor ? -ENODEV : browse_ioctl(arg);' "$src/drivers/block/psbbn_mmce.c"
+fi
 cp "$reference/include/boot_trace.h" "$src/include/asm-mips/ps2/"
 cp "$reference/kernel/boot_trace.c" "$reference/kernel/boot_trace_font.c" "$src/arch/mips/ps2/"
 perl "$reference/kernel/instrument_restart.pl" "$src"

@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #define _LARGEFILE64_SOURCE
 #include "nexus_apps.h"
+#include "nexus_mmce_internal.h"
 #include "nexus_exfat.h"
 #include "nexus_layout.h"
 #include "nexus_old_linux.h"
@@ -131,7 +132,11 @@ static void scan_hdd(struct apps *apps, const char *device)
         bytes = status ? 0 : stat.st_size;
     }
 #else
-    status = nx_linux_block_capacity(disk.descriptor, &bytes);
+    {
+        struct stat st;
+        status = fstat(disk.descriptor, &st) || !S_ISBLK(st.st_mode) ||
+            st.st_rdev != NX_MMCE_INTERNAL_RDEV || nx_linux_block_capacity(disk.descriptor, &bytes);
+    }
 #endif
     reader.context = &disk;
     reader.size = bytes;
@@ -341,7 +346,7 @@ static int launch(const struct apps *apps, const char *key)
 int main(int argc, char **argv)
 {
     static struct apps apps;
-    const char *device = "/dev/hda", *template = SCRIPT "nexus-apps-template.xml";
+    const char *device = NX_MMCE_INTERNAL_PATH, *template = SCRIPT "nexus-apps-template.xml";
     const char *output = SCRIPT "nexus-apps-live.xml";
     int lock = -1, result;
 #ifdef NX_APPS_HOST_TEST
@@ -359,7 +364,8 @@ int main(int argc, char **argv)
             close(lock);
         return 1;
     }
-    if (argc == 3 && unlink(STATE "launch") && errno != ENOENT) {
+    if (argc == 3) {
+        unlink(STATE "launch");
         close(lock);
         return 1;
     }

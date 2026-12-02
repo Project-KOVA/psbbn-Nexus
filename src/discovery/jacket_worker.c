@@ -9,6 +9,7 @@
 #include "nexus_jacket.h"
 #include "nexus_layout.h"
 #include "nexus_old_linux.h"
+#include "nexus_mmce_internal.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -233,7 +234,7 @@ int main(int argc,char **argv)
     struct nx_hybrid_layout layout;
     struct nx_exfat volume;
     struct nx_linux_metadata meta;
-    const char *disk="/dev/hda",*root=NX_JACKET_CACHE;
+    const char *disk=NX_MMCE_INTERNAL_PATH,*root=NX_JACKET_CACHE;
     int result=1;
 #ifdef NX_JACKET_HOST
     if(argc!=3)return 2;
@@ -250,7 +251,7 @@ int main(int argc,char **argv)
     if(!S_ISREG(meta.mode))goto done;
     s.bytes=meta.size;
 #else
-    if(!S_ISBLK(meta.mode)||meta.rdevice!=0x300u||nx_linux_block_capacity(s.fd,&s.bytes))goto done;
+    if(!S_ISBLK(meta.mode)||meta.rdevice!=NX_MMCE_INTERNAL_RDEV||nx_linux_block_capacity(s.fd,&s.bytes))goto done;
 #endif
     reader.size=s.bytes;reader.context=&s;reader.read_at=source_read;
     if(!nx_hybrid_layout(&reader,&layout)&&!nx_exfat_open(&volume,&reader,layout.exfat_offset,layout.exfat_length))

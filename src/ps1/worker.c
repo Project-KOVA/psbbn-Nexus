@@ -5,6 +5,7 @@
 #include "nexus_ps1_library.h"
 #include "nexus_layout.h"
 #include "nexus_old_linux.h"
+#include "nexus_mmce_internal.h"
 #include "nexus_ps1_runtime.h"
 #include "sqlite.h"
 #include <errno.h>
@@ -16,7 +17,7 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
-static const char *state_root=NX_PS1_ROOT,*disk_path="/dev/hda",*database="/opt1/database/sqlite/game.db";
+static const char *state_root=NX_PS1_ROOT,*disk_path=NX_MMCE_INTERNAL_PATH,*database="/opt1/database/sqlite/game.db";
 static const char *stage="arguments";
 #include "store.inc"
 #include "artwork.inc"
@@ -150,11 +151,14 @@ int main(int argc,char **argv)
     lock=open(lock_path,O_RDWR|O_CREAT|O_NOFOLLOW|O_NONBLOCK,0600);
     if(lock<0||flock(lock,LOCK_EX|LOCK_NB))goto end;
     if(strcmp(argv[1],"shared-card")&&unlink(receipt)&&errno!=ENOENT)goto end;
+#ifndef NX_PS1_HOST_TEST
+    if (argc == 3) goto end;
+#endif
     stage="read-only HDD";disk.fd=open64(disk_path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK);if(disk.fd<0)goto end;
 #ifdef NX_PS1_HOST_TEST
     {struct stat st;if(fstat(disk.fd,&st)||!S_ISREG(st.st_mode)||st.st_size<0)goto end;disk.size=(uint64_t)st.st_size;}
 #else
-    {struct nx_linux_metadata m;if(nx_linux_fstat64_metadata(disk.fd,&m)||!S_ISBLK(m.mode)||m.rdevice!=0x300u||nx_linux_block_capacity(disk.fd,&disk.size))goto end;}
+    {struct nx_linux_metadata m;if(nx_linux_fstat64_metadata(disk.fd,&m)||!S_ISBLK(m.mode)||m.rdevice!=NX_MMCE_INTERNAL_RDEV||nx_linux_block_capacity(disk.fd,&disk.size))goto end;}
 #endif
     input.context=&disk;input.size=disk.size;input.read_at=disk_read;
     stage="hybrid layout";if(nx_hybrid_layout(&input,&layout)||nx_exfat_open(&volume,&input,layout.exfat_offset,layout.exfat_length))goto end;

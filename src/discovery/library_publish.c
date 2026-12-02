@@ -20,7 +20,8 @@ int nx_library_publish(const struct nx_catalog *c,const struct nx_launch_source 
 {
     unsigned i,j,count=0; char title[2*NX_TITLE_BYTES+1],uri[40],resource[80],token[NX_LIBRARY_TOKEN_BYTES],game_id[33];
     struct nx_launch_request r;
-    const char *note=source&&source->usb?"Nexus USB preview":"Nexus library v2";
+    int mmce=source&&!strcmp(source->source,"nexus-mmce");
+    const char *note=mmce?"Nexus MMCE":source&&source->usb?"Nexus USB preview":"Nexus library v2";
     *published=0;
     if(!c||!query||c->count>NX_LIBRARY_MAX_RECORDS||(c->count&&!c->records)||!nx_utf8(c->source,sizeof(c->source)))return -1;
     for(i=0;i<c->count;i++) {

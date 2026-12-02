@@ -37,6 +37,7 @@ static const char *library_prepare_launch(const char *uri, int platform)
     struct game_preferences preferences;
     int key[64],core,card;unsigned n=0;
     const char *worker,*receipt,*runtime;
+    if(vmc_creation_pending())return 0;
     if(platform=='P') {
         worker="/opt0/bn/nexus/library/ps1/worker launch ";
         receipt="/opt0/bn/nexus/library/ps1/launch";

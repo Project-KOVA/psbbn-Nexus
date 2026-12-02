@@ -3,6 +3,7 @@
  */
 #define _GNU_SOURCE 1
 #define _LARGEFILE64_SOURCE 1
+#include "nexus_mmce_internal.h"
 #include "nexus_game_bootstrap.h"
 #include "nexus_library.h"
 #include "nexus_library_policy.h"
@@ -17,12 +18,15 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#define NX_MMCE_FIRST_ID UINT64_C(0x4000000000000000)
+int nx_mmce_walk(int fd,nx_exfat_visitor visitor,void *context);
+int nx_mmce_pread(int fd,const char *path,uint64_t offset,void *data,size_t bytes);
 
 #ifndef NX_LIBRARY_USB_PREVIEW
 #define NX_LIBRARY_USB_PREVIEW 0
 #endif
 
-static const char *root=NX_LIBRARY_ROOT,*source_path="/dev/hda",*database="/opt1/database/sqlite/game.db";
+static const char *root=NX_LIBRARY_ROOT,*source_path=NX_MMCE_INTERNAL_PATH,*database="/opt1/database/sqlite/game.db";
 static const char *stage="arguments";
 static int path(char out[1024],const char *name);
 static const char *catalog_name="games.nxc",*marker_name="incomplete";
@@ -105,10 +109,11 @@ static int clear_incomplete(void)
     if(result)publish(marker_name,"NXL2\n",5);
     return result;
 }
-struct probe { struct nx_exfat *volume; const struct nx_exfat_file *file; };
+struct probe { struct nx_exfat *volume; const struct nx_exfat_file *file; int card_fd; const char *relative; };
 static int iso_read(void *context,uint64_t offset,void *data,size_t size)
 {
     struct probe *p=context;
+    if(p->card_fd>=0)return nx_mmce_pread(p->card_fd,p->relative,offset,data,size);
     return nx_exfat_read(p->volume,p->file,offset,data,size)!=NX_EX_OK;
 }
 static int probe_iso(void *context,struct nx_iso_info *info,int *stable)
@@ -116,7 +121,10 @@ static int probe_iso(void *context,struct nx_iso_info *info,int *stable)
     struct probe *p=context;struct nx_reader reader;
     reader.context=p;reader.size=p->file->length;reader.read_at=iso_read;
     *stable=p->file->length==p->file->valid_length;
-    return nx_iso_probe(&reader,info);
+    {
+        int result=nx_iso_probe(&reader,info);
+        return p->card_fd>=0&&result==NX_ISO_IO?-1:result;
+    }
 }
 static const struct nx_record *record_at(const struct nx_catalog *catalog,const char *relative)
 {
@@ -130,7 +138,7 @@ static int has_id(const struct nx_catalog *catalog,uint64_t id)
     for(i=0;i<catalog->count;i++)if(catalog->records[i].id==id)return 1;
     return 0;
 }
-struct scan { struct nx_scan core; struct nx_exfat *volume; const struct nx_catalog *saved; };
+struct scan { struct nx_scan core; struct nx_exfat *volume; const struct nx_catalog *saved; int card_fd; };
 static int found(void *context,const char *relative,const struct nx_exfat_file *file)
 {
     struct scan *s=context;struct probe p;const char *name;char title[NX_TITLE_BYTES];size_t length;
@@ -145,6 +153,7 @@ static int found(void *context,const char *relative,const struct nx_exfat_file *
         working->records[working->count++]=*old;
     }
     memcpy(title,name,length-4);title[length-4]=0;p.volume=s->volume;p.file=file;
+    p.card_fd=s->card_fd;p.relative=relative;
     return nx_scan_observe(&s->core,relative,title,file->length,file->modified_token,probe_iso,&p)?NX_EX_BAD:NX_EX_OK;
 }
 static int same_iso(const struct nx_record *a,const struct nx_record *b)
@@ -262,7 +271,7 @@ end:
     sqlite_close(archive);
     return result;
 }
-static int refresh(struct nx_exfat *volume,const struct nx_launch_source *binding)
+static int refresh(struct nx_exfat *volume,const struct nx_launch_source *binding,int card_fd)
 {
     struct nx_catalog saved={0},catalog={0};struct scan s;
     unsigned pass,first_count=0,published=0;int result=-1,status,initial,interrupted;
@@ -273,9 +282,9 @@ static int refresh(struct nx_exfat *volume,const struct nx_launch_source *bindin
     status=load(&saved);
     initial=status==1;
     if(initial) {
-        if(!volume)return 0;
+        if(!volume&&card_fd<0)return 0;
         strcpy(saved.source,binding->source);
-        saved.next_id=binding->usb?NX_LIBRARY_USB_ID:1;
+        saved.next_id=card_fd>=0?NX_MMCE_FIRST_ID:binding->usb?NX_LIBRARY_USB_ID:1;
     } else if(status)goto end;
     else if(strcmp(saved.source,binding->source)) {
         if(!binding->usb)goto end;
@@ -286,7 +295,7 @@ static int refresh(struct nx_exfat *volume,const struct nx_launch_source *bindin
     db=sqlite_open(database,0666,&error);if(!db)goto end;
     sqlite_busy_timeout(db,1000);
     stage="offline rows";
-    if(!volume) {
+    if(!volume&&card_fd<0) {
         for(pass=0;pass<saved.count;pass++)saved.records[pass].state=NX_MISSING;
         result=nx_library_publish(&saved,binding,query,db,NULL,&published);
         goto end;
@@ -302,7 +311,9 @@ static int refresh(struct nx_exfat *volume,const struct nx_launch_source *bindin
         int scan_status;
         stage="explicit source enumeration";
         nx_scan_init(&s.core,&catalog);s.volume=volume;s.saved=pass?NULL:&saved;
-        if(binding->usb) {
+        s.card_fd=card_fd;
+        if(card_fd>=0)scan_status=nx_mmce_walk(card_fd,found,&s);
+        else if(binding->usb) {
             scan_status=nx_exfat_walk_under(volume,"CD",found,&s);
             if(!scan_status)scan_status=nx_exfat_walk_under(volume,"DVD",found,&s);
         } else scan_status=nx_exfat_walk(volume,found,&s);
@@ -312,7 +323,7 @@ static int refresh(struct nx_exfat *volume,const struct nx_launch_source *bindin
             goto end;
         }
         first_count=catalog.count;
-        volume->cached_fat_sector=UINT32_MAX;
+        if(volume)volume->cached_fat_sector=UINT32_MAX;
     }
     /* Commit the identities of removed rows before dropping them from disk.
      * A failed publication can leave archive copies of active rows. Their IDs
@@ -417,7 +428,7 @@ static int open_disk(struct disk *disk,const char *device,unsigned usb)
 #else
     {
         struct nx_linux_metadata m;
-        unsigned expected=usb?0x800u+(unsigned)(device[7]-'a')*16:0x300u;
+        unsigned expected=usb?0x800u+(unsigned)(device[7]-'a')*16:NX_MMCE_INTERNAL_RDEV;
         if(!nx_linux_fstat64_metadata(disk->fd,&m)&&S_ISBLK(m.mode)&&m.rdevice==expected) {
             if(usb) {
                 stage="USB SCSI capacity";
@@ -471,13 +482,13 @@ static int operate(const char *device,unsigned usb,int argc,char **argv)
     else snprintf(binding.source,sizeof(binding.source),"nexus-hdd@%08x:%llx",
         volume.serial,(unsigned long long)layout.exfat_offset);
     stage=usb?"USB selected title validation":"selected title validation";
-    result=argc==2?refresh(&volume,&binding):launch(&volume,&layout,&binding,argv[2],argv[3]);
+    result=argc==2?refresh(&volume,&binding,-1):launch(&volume,&layout,&binding,argv[2],argv[3]);
     close(disk.fd);
     return result;
 offline:
     if(disk.fd>=0)close(disk.fd);
     if(usb&&argc==2)fprintf(stderr,"Nexus USB: unavailable at %s.\n",stage);
-    return usb&&argc==2?refresh(NULL,&binding):result;
+    return usb&&argc==2?refresh(NULL,&binding,-1):result;
 }
 int main(int argc,char **argv)
 {
@@ -490,14 +501,34 @@ int main(int argc,char **argv)
     source_path=argv[1];root=argv[2];database=argv[3];argc-=3;argv+=3;
     usb_device=getenv("NEXUS_LIBRARY_USB_FIXTURE");
 #endif
-    if((argc!=2||strcmp(argv[1],"refresh"))&&(argc!=4||strcmp(argv[1],"launch")))return 2;
+    if((argc!=2||(strcmp(argv[1],"refresh")&&strcmp(argv[1],"refresh-card")))&&(argc!=4||strcmp(argv[1],"launch")))return 2;
     if(!path(lock_path,"lock")||!path(token_path,"launch"))return 2;
     lock=open(lock_path,O_RDWR|O_CREAT|O_NOFOLLOW|O_NONBLOCK,0600);
     stage="library lock";
     if(lock<0||flock(lock,LOCK_EX|LOCK_NB))goto end;
     /* Never consume a launch receipt left by a failed validation. */
     if(unlink(token_path)&&errno!=ENOENT)goto end;
+#ifndef NX_LIBRARY_HOST_TEST
+    /* The card image has no Nexus native receiver for this transport yet. */
+    if (argc == 4) { fprintf(stderr, "MMCE test image supports discovery only.\n"); goto end; }
+#endif
     stage="runtime capabilities";if(runtime_policy())goto end;
+    if(argc==2&&!strcmp(argv[1],"refresh-card")) {
+        struct nx_launch_source binding;
+        int fd;
+        memset(&binding,0,sizeof(binding));strcpy(binding.source,"nexus-mmce");
+        catalog_name="games-mmce.nxc";marker_name="incomplete-mmce";
+#ifdef NX_LIBRARY_HOST_TEST
+        fd=open(source_path,O_RDONLY);
+#else
+        fd=open64("/dev/hda",O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
+#endif
+        if(fd<0)goto end;
+        result=refresh(NULL,&binding,fd);
+        close(fd);
+        if(result)fprintf(stderr,"MMCE refresh stopped at %s.\n",stage);
+        goto end;
+    }
     usb_enabled=NX_LIBRARY_USB_PREVIEW&&usb_device;
     usb_launch=argc==4&&nx_library_id(argv[2],&selected_id)&&selected_id>=NX_LIBRARY_USB_ID;
     if(!usb_launch) {

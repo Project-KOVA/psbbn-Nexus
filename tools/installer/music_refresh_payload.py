@@ -1,0 +1,61 @@
+"""Prepare the Music Channel menu and worker payloads for a dashboard build."""
+import re
+from xml.etree import ElementTree as ET
+
+
+SCRIPT = '/bn/script/'
+TOP = SCRIPT + 'top.xml'
+WORKER = '/bn/nexus/music-refresh'
+URI = 'file:/opt0' + SCRIPT
+NS = {'b': 'http://www.scei.co.jp/bn/2002/'}
+MUSIC_MENU = "b:MENUGROUP[@id='CHANNEL-MUSIC']"
+STATUS_ARGS = b'menu_id=NEXUS-MUSIC-STATUS;channel_id=BNCH-MUSIC'
+COLLECTION = b'<ITEM id="BNCH-MUSIC-COLLECTION"'
+REFRESH = (b'      <ITEM id="NEXUS-MUSIC-REFRESH" label="Refresh Music" link="href" '
+           b'linkargs="' + STATUS_ARGS + b'" href="' + URI.encode() + b'nexus-music-refresh.xml" />\n')
+
+
+def add_refresh(page):
+    before = ET.fromstring(page)
+    menu = before.find(MUSIC_MENU, NS)
+    if menu is None or page.count(COLLECTION) != 1 or menu.find("b:ITEM[@id='NEXUS-MUSIC-REFRESH']", NS) is not None:
+        raise ValueError('Unexpected stock Music Channel menu')
+    anchor = re.search(rb'(?m)^ +<ITEM id="BNCH-MUSIC-COLLECTION"[^\r\n]*\r?\n', page)
+    if not anchor:
+        raise ValueError('Missing Music Collection row')
+    newline = b'\r\n' if anchor.group().endswith(b'\r\n') else b'\n'
+    result = page[:anchor.end()] + REFRESH.rstrip(b'\n') + newline + page[anchor.end():]
+    updated = ET.fromstring(result).find(MUSIC_MENU, NS)
+    if updated is None or updated.find("b:ITEM[@id='NEXUS-MUSIC-REFRESH']", NS) is None:
+        raise ValueError('Refresh Music must be in the Music Channel')
+    return result
+
+
+def status_page(top, label, *, busy=False):
+    row = (b'      <ITEM id="NEXUS-MUSIC-CHECK" label="Check Status" link="href" linkargs="' + STATUS_ARGS +
+           b'" href="' + URI.encode() + b'nexus-music-check.xml" />\n') if busy else (
+           b'      <ITEM id="NEXUS-MUSIC-OPEN" label="Collection" link="href" linkargs="mode=collection" '
+           b'href="' + URI.encode() + b'music/music.xml" />\n')
+    group = (b'  <MENUGROUP id="NEXUS-MUSIC-STATUS" menutype="label" order="left" bgm="disable" '
+             b'mediadetect="false" retgroup="CHANNEL-MUSIC" retitem="NEXUS-MUSIC-REFRESH">\n'
+             b'      <TITLE id="NEXUS-MUSIC-TITLE" label="' + label + b'" />\n' + row + b'  </MENUGROUP>\n')
+    if top.count(b'</RESOURCE>') != 1:
+        raise ValueError('Unexpected stock dashboard resource')
+    result = top.replace(b'</RESOURCE>', group + b'</RESOURCE>')
+    ET.fromstring(result)
+    return result
+
+
+def files(pages, binaries):
+    updated = {name: add_refresh(data) for name, data in pages.items() if COLLECTION in data}
+    top = updated[TOP]
+    updated.update({
+        SCRIPT + 'nexus-music-refresh.xml': status_page(top, b'Refreshing Music', busy=True),
+        SCRIPT + 'nexus-music-check.xml': status_page(top, b'Refreshing Music', busy=True),
+        SCRIPT + 'nexus-music-template.xml': status_page(top, b'NEXUS_MUSIC_RESULT'),
+        SCRIPT + 'nexus-music-complete.xml': status_page(top, b'Music refreshed'),
+        SCRIPT + 'nexus-music-error.xml': status_page(top, b'Could not refresh music'),
+        WORKER: (binaries / 'target-worker/worker').read_bytes(),
+        '/bn/modules/player.so': (binaries / 'player-mp3.so').read_bytes(),
+    })
+    return updated
