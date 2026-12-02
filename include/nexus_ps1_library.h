@@ -31,6 +31,7 @@ int nx_ps1_uri_id(const char *uri,uint64_t *id);
 /* No source writes. Runtime/card availability checks are separate from VCD
  * validity. Failure never creates a launch token. */
 int nx_ps1_resolve(struct nx_exfat *volume,const struct nx_ps1_request *request);
+int nx_ps1_resolve_set(struct nx_exfat *volume,const struct nx_ps1_request *request);
 int nx_ps1_file_find(struct nx_exfat *volume,const char *path,struct nx_exfat_file *out);
 int nx_ps1_marker(struct nx_exfat *volume,unsigned char out[16]);
 int nx_ps1_dependencies(struct nx_exfat *volume,const struct nx_ps1_request *request);

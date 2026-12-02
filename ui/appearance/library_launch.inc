@@ -37,6 +37,7 @@ static const char *library_prepare_launch(const char *uri, int platform)
     struct game_preferences preferences;
     int key[64],core,card;unsigned n=0;
     const char *worker,*receipt,*runtime;
+    if(vmc_creation_pending())return 0;
     if(platform=='P') {
         worker="/opt0/bn/nexus/library/ps1/worker launch ";
         receipt="/opt0/bn/nexus/library/ps1/launch";
@@ -66,6 +67,7 @@ static const char *library_prepare_launch(const char *uri, int platform)
         const char *prefix=platform=='P'?"NXP1|":"NXL2|";
         if(count<6||count>177||library_launch.token[count-1])return 0;
         if(platform=='P'&&library_launch.token[3]=='2')prefix="NXP2|";
+        if(platform=='P'&&library_launch.token[3]=='3')prefix="NXP3|";
         for(n=0;n<5;n++)if(library_launch.token[n]!=prefix[n])return 0;
         for(n=5;n<(unsigned)count-1;n++)if(!library_launch.token[n])return 0;
     }

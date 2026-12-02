@@ -3,6 +3,7 @@
  */
 /* The stock carousel and Nexus List share one locally published jacket. */
 #include "../../include/nexus_jacket.h"
+#include "../../include/nexus_vmc_create_console.h"
 #ifndef NEXUS_PS1_PREVIEW
 #define NEXUS_PS1_PREVIEW 0
 #endif
@@ -19,6 +20,15 @@ static int collection_settings_syscall(unsigned call,uintptr_t a,uintptr_t b,uin
     return -2;
 }
 #endif
+
+static int vmc_creation_pending(void)
+{
+#if NEXUS_VMC_CONSOLE
+    return collection_settings_syscall(4033, (uintptr_t)NXVC_CREATE_JOURNAL, 0, 0) == 0;
+#else
+    return 0;
+#endif
+}
 
 static int art_prefix(const char **text,const char *prefix)
 {

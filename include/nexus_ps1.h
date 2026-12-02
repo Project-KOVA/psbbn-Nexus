@@ -18,11 +18,13 @@ struct nx_ps1_request {
     uint32_t image_bytes, volume_serial;
     unsigned card_mode;
     unsigned char volume_id[16], header_sha1[20];
+    unsigned char set_sha256[32]; /* Zero for standalone VCDs. */
     char path[NX_PS1_PATH_BYTES]; /* relative POPS/...VCD, UTF-8 bytes */
 };
 struct nx_ps1_arguments {
     char file[80], cards[2][80], volume[33];
-    char *argv[16];
+    char descriptor[96];
+    char *argv[18];
     int argc;
 };
 /* Failed encodes/decodes clear the output. Callers must use distinct buffers. */
@@ -33,4 +35,5 @@ int nx_ps1_token_decode(const char *token, struct nx_ps1_request *out);
  * The native guard separately documents the fields available after reset. */
 int nx_ps1_selected_match(const struct nx_ps1_request *expected, const struct nx_ps1_request *observed);
 int nx_ps1_arguments_build(const struct nx_ps1_request *request, struct nx_ps1_arguments *out);
+int nx_ps1_descriptor_path(const unsigned char digest[32], char out[96]);
 #endif

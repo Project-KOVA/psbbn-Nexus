@@ -2,7 +2,7 @@
 
 Nexus represents a new direction for the PlayStation Broadband Navigator, with a vision for what comes next. Building upon the foundations of the original, Nexus introduces new possibilities in functionality, accessibility, and customization while preserving the distinctive experience of the PlayStation 2. Nexus replaces individual APA launcher partitions with a single shared runtime, reducing partition overhead and simplifying library management. Game Collection becomes a persistent, self-managed library, with game discovery, registration, and configuration handled directly within the Navigator. Simply copy your ISO files into the CD or DVD folders and refresh the library on the console. No specialized game installation utilities, manual launcher partition management, or PC-side Game Collection rebuilding.
 
-Nexus supports the official Sony Network Adapter and third-party internal HDD/SATA adapters. The December RC7 release includes separate system images for each. [Download](https://github.com/Project-KOVA/psbbn-Nexus/releases/tag/adapter-preview-2026-12-01) 
+Nexus supports the official Sony Network Adapter and third-party internal HDD/SATA adapters. The December RC7 release includes separate system images for each. [Download](https://github.com/Project-KOVA/psbbn-Nexus/releases/tag/psbbn-nexus-rc7)
 
 [Game Collection](#game-collection) · [Technology](#technology) · [Nexus Manager](#orbitps2-manager) · [Getting started](#getting-started) · [Credits](#credits-and-license)
 
@@ -124,8 +124,8 @@ The **OSDMenu MBR** boots Nexus directly from the internal drive. **Triangle** a
 
 Choose the ZIP for your adapter. Extract it into its own folder and keep the image, manifest and exFAT template together for Nexus Manager.
 
-- [Official Sony Network Adapter ](https://github.com/Project-KOVA/psbbn-Nexus/releases/download/adapter-preview-2026-12-01/PSBBN-Nexus-Official-Sony-Network-Adapter-IGR-v02.zip)
-- [Third-party internal HDD/SATA adapter ](https://github.com/Project-KOVA/psbbn-Nexus/releases/download/adapter-preview-2026-12-01/PSBBN-Nexus-Third-Party-HDD-SATA-v20.zip)
+- [Official Sony Network Adapter ](https://github.com/Project-KOVA/psbbn-Nexus/releases/download/psbbn-nexus-rc7/PSBBN-Nexus-Official-Sony-Network-Adapter-vrc7.zip)
+- [Third-party internal HDD/SATA adapter ](https://github.com/Project-KOVA/psbbn-Nexus/releases/download/psbbn-nexus-rc7/PSBBN-Nexus-Third-Party-HDD-SATA-vrc7.zip)
 
 ### Installation and library setup
 

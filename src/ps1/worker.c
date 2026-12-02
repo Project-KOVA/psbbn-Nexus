@@ -130,12 +130,23 @@ end:
 static int launch(struct nx_exfat *volume,const char *uri)
 {
     struct nx_ps1_catalog c;struct nx_ps1_request request;uint64_t id;char token[NX_PS1_TOKEN_BYTES],path[1024];struct stat st;int result=-1;
+    char assignment[48];unsigned char *digest=NULL;size_t bytes=0;int status;
     memset(&c,0,sizeof(c));stage="selected PS1 validation";
     if(!state_path(path,"incomplete")||lstat(path,&st)==0||errno!=ENOENT||!runtime_enabled()||
        !nx_ps1_uri_id(uri,&id)||catalog_load(&c)||!nx_ps1_catalog_select(&c,id,c.generation,&request)||
-       card_preference(&request)||nx_ps1_resolve(volume,&request)||nx_ps1_dependencies(volume,&request)||!nx_ps1_token_encode(&request,token))goto end;
+       card_preference(&request)||nx_ps1_resolve(volume,&request)||nx_ps1_dependencies(volume,&request))goto end;
+    snprintf(assignment,sizeof(assignment),"set-%016llx",(unsigned long long)id);
+    status=read_state(assignment,&digest,&bytes,sizeof(request.set_sha256));
+    if(status<0)goto end;
+    if(status==0) {
+        stage="assigned PS1 disc set";
+        if(bytes!=sizeof(request.set_sha256))goto end;
+        memcpy(request.set_sha256,digest,bytes);
+        if(nx_ps1_resolve_set(volume,&request))goto end;
+    }
+    if(!nx_ps1_token_encode(&request,token))goto end;
     if(!store("launch",token,strlen(token)+1))result=0;
-end:nx_ps1_catalog_free(&c);return result;
+end:free(digest);nx_ps1_catalog_free(&c);return result;
 }
 int main(int argc,char **argv)
 {

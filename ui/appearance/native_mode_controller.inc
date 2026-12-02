@@ -327,6 +327,7 @@ int collection_dom_set_data(void *amx, const int *args)
 }
 
 #include "apps_live.inc"
+#include "music_refresh.inc"
 
 int collection_xml_load(void *amx, const int *args)
 {
@@ -334,6 +335,11 @@ int collection_xml_load(void *amx, const int *args)
     if (shutdown_state.phase >= SHUTDOWN_DRAIN) return 0;
 #endif
     if (navigator_game_link_selected(amx, args)) return 0;
+#if NEXUS_MUSIC_REFRESH
+    int music_result;
+    if (music_refresh_xml(amx, args, &music_result))
+        return music_result;
+#endif
 #if NEXUS_APPS_PREVIEW
     int apps_result;
     if (apps_load_xml(amx, args, &apps_result))
@@ -346,7 +352,7 @@ int collection_xml_load(void *amx, const int *args)
             const char *command = NEXUS_PS1_PREVIEW ?
                 "/opt0/bn/nexus/library/worker refresh && /opt0/bn/nexus/library/ps1/worker refresh && " NX_JACKET_WORKER :
                 NEXUS_LIBRARY_PREVIEW ? "/opt0/bn/nexus/library/worker refresh && " NX_JACKET_WORKER : NX_JACKET_WORKER;
-            collection_jacket_refresh_status = guest_call(0x911ba0,(void *)command,0,0,0);
+            collection_jacket_refresh_status = vmc_creation_pending() ? 1 : guest_call(0x911ba0,(void *)command,0,0,0);
             int result = native(XML_LOAD_START, amx, (int[]){16, offset, args[2], args[3], args[4]});
             end_scratch(amx, offset);
             return result;

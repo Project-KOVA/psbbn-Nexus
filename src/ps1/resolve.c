@@ -90,6 +90,51 @@ int nx_ps1_cards(struct nx_exfat *v,const struct nx_ps1_request *r)
 }
 int nx_ps1_dependencies(struct nx_exfat *v,const struct nx_ps1_request *r)
 { return nx_ps1_firmware(v)||nx_ps1_cards(v,r)?-1:0; }
+/* PsxCore v1 wire offsets. Read the bounded record without importing native
+ * structure packing into the original PS2 Linux compiler. */
+static uint64_t disc_le(const unsigned char *p,unsigned n)
+{
+    uint64_t value=0;
+    while(n)value=(value<<8)|p[--n];
+    return value;
+}
+static void disc_digest(const void *p,size_t n,unsigned char out[32])
+{
+    NpSha256 sha;
+    np_sha256_init(&sha);np_sha256_update(&sha,p,n);np_sha256_final(&sha,out);
+}
+int nx_ps1_resolve_set(struct nx_exfat *v,const struct nx_ps1_request *r)
+{
+    unsigned char raw[1408],header[2048],hash[32],binding[536];
+    struct nx_exfat_file f;
+    struct nx_ps1_arguments args;
+    unsigned i,j,count,initial;
+    if(!nx_ps1_arguments_build(r,&args)||!args.descriptor[0]||
+       nx_ps1_file_find(v,args.descriptor+1,&f)||f.length!=sizeof(raw)||
+       nx_exfat_read(v,&f,0,raw,sizeof(raw)))return -1;
+    disc_digest(raw,sizeof(raw),hash);
+    if(memcmp(hash,r->set_sha256,32)||memcmp(raw,"NPDS\1\0\200\5",8)||
+       memcmp(raw+16,r->volume_id,16))return -1;
+    count=(unsigned)disc_le(raw+8,4);initial=(unsigned)disc_le(raw+12,4);
+    if(count<2||count>4||initial>=count)return -1;
+    memset(binding,0,sizeof(binding));
+    strcpy((char *)binding,args.cards[0]);strcpy((char *)binding+256,args.cards[1]);
+    binding[512]=1; /* ATA device zero, save volume follows both u32 fields. */
+    memcpy(binding+520,r->volume_id,16);disc_digest(binding,sizeof(binding),hash);
+    if(memcmp(hash,raw+32,32))return -1;
+    for(i=0;i<count;++i) {
+        const unsigned char *entry=raw+64+336*i;
+        const char *path=(const char *)entry;
+        if(!memchr(path,0,256)||strncmp(path,"/POPS/",6)||
+           (i==initial && strcmp(path+1,r->path)))return -1;
+        for(j=0;j<i;++j)if(!strcasecmp(path,(const char *)(raw+64+336*j)))return -1;
+        if(nx_ps1_file_find(v,path+1,&f)||f.length!=disc_le(entry+256,8)||
+           nx_exfat_read(v,&f,0,header,sizeof(header)))return -1;
+        disc_digest(header,sizeof(header),hash);if(memcmp(hash,entry+264,32))return -1;
+        disc_digest(header,1024,hash);if(memcmp(hash,entry+296,32))return -1;
+    }
+    return 0;
+}
 int nx_ps1_resolve(struct nx_exfat *v,const struct nx_ps1_request *r)
 {
     struct nx_exfat_file before,after;struct nx_ps1_info info;struct nx_reader input;

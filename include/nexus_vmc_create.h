@@ -27,6 +27,16 @@ struct nx_vmc_create_source {
  * for the entire call. Run on a worker. Workers may not share this workspace. */
 int nx_vmc_create_shared(const FATFS *, const struct nx_vmc_create_source *,
                          unsigned char workspace[2 * NX_VMC_CREATE_CHUNK]);
+int nx_vmc_create_shared_slot(const FATFS *, const struct nx_vmc_create_source *,
+                             unsigned char workspace[2 * NX_VMC_CREATE_CHUNK], unsigned int slot);
 int nx_vmc_create_ps1_pair(const FATFS *, unsigned char workspace[2 * NX_VMC_CREATE_CHUNK]);
+
+#ifdef NX_VMC_CONSOLE_TRANSACTION
+int nx_vmc_provision_ps1_pair(const FATFS *, unsigned char workspace[2 * NX_VMC_CREATE_CHUNK]);
+/* Write an aligned, newly allocated card extent before publishing its metadata. */
+int nx_vmc_stage_shared(const FIL *, const struct nx_vmc_create_source *, int *staged);
+/* During planning, pages changed by the final rename publish after data. */
+void nx_vmc_begin_publish(void);
+#endif
 
 #endif

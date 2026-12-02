@@ -8,3 +8,7 @@
 
 - Apps Channel follows the discovery convention checked against [Open PS2 Loader](https://github.com/ps2homebrew/Open-PS2-Loader/tree/c533f939195847df1cd4d905f089aeb07300c72e). The native receiver uses PS2SDK `libelf-loader-nocolour` by Francisco Javier Trujillo Mata and PS2DEV, under [AFL-2.0](licenses/PS2SDK-LICENSE).
 - The OPL binding adapts LUNA's ATA launcher under [AFL-3.0](licenses/Neutrino-AFL-3.0.txt). The PS2 core return hooks preserve their original licenses and notices.
+
+Music Channel uses minimp3 revision `48e3a085f0e1a99446b34614e1e7f17f09dc2e82` under [CC0](vendor/minimp3/LICENSE) and the SQLite 2.7.2 interface. The card worker uses FatFs from the matching PsxCore build. Those dependencies retain their upstream terms.
+
+The multi-disc preview targets the LUNA PsxCore revision `5d4de02f57933f70c48335d938c1d4c8b69634ad`. The Nexus adapter validates the ordered descriptor and shared card binding. The native core build selects the `disc-set` profile in `tools/ps1/build_core.sh`. The source preview does not add a disc-assignment menu to RC7.

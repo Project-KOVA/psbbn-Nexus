@@ -69,7 +69,7 @@ static int apps_load_xml(void *amx, const int *args, int *result)
         !library_cells(amx, args[1], uri, sizeof(uri)))
         return 0;
     if (entry_file(amx, args[1], refresh)) {
-        page = guest_call(0x911ba0, "/opt0/bn/nexus/apps/worker refresh", 0, 0, 0) == 0
+        page = !vmc_creation_pending() && guest_call(0x911ba0, "/opt0/bn/nexus/apps/worker refresh", 0, 0, 0) == 0
             ? "file:/opt0/bn/script/nexus-apps-live.xml"
             : "file:/opt0/bn/script/nexus-apps-error.xml";
     } else {
@@ -90,7 +90,7 @@ static int apps_load_xml(void *amx, const int *args, int *result)
             if (uri[sizeof(prefix) - 1 + 8 + i] != ".xml"[i])
                 return 0;
         command[sizeof(command) - 1] = 0;
-        if (guest_call(0x911ba0, command, 0, 0, 0) == 0) {
+        if (!vmc_creation_pending() && guest_call(0x911ba0, command, 0, 0, 0) == 0) {
             count = read_title_state("/opt0/bn/nexus/apps/launch", (unsigned char *)token, sizeof(token));
             if (count > 5 && count < (int)sizeof(token) && !token[count - 1] &&
                 token[0] == 'N' && token[1] == 'X' && token[2] == 'A' && token[3] == '1' && token[4] == '|' &&
