@@ -8,3 +8,5 @@
 
 - Apps Channel follows the discovery convention checked against [Open PS2 Loader](https://github.com/ps2homebrew/Open-PS2-Loader/tree/c533f939195847df1cd4d905f089aeb07300c72e). The native receiver uses PS2SDK `libelf-loader-nocolour` by Francisco Javier Trujillo Mata and PS2DEV, under [AFL-2.0](licenses/PS2SDK-LICENSE).
 - The OPL binding adapts LUNA's ATA launcher under [AFL-3.0](licenses/Neutrino-AFL-3.0.txt). The PS2 core return hooks preserve their original licenses and notices.
+
+The Sony return patch applies to the Nexus-adapted Neutrino and OPL core sources used for RC7. Apply `src/launch/sony-igr.patch` from their common parent and copy `src/launch/neutrino_igr_restore.inc` beside Neutrino's `padhook.c`. The changes retain the upstream core licenses. The final firmware handoff was checked in PCSX2. Full in-game return on Sony hardware is pending.

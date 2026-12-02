@@ -67,7 +67,7 @@ static unsigned ee_count(void)
     return count;
 }
 
-static void wait_for_usb(void)
+static void wait_for_mount(void)
 {
     if (DelayThread(100000) != 0) {
         /* Keep polling when this boot environment cannot allocate a timer alarm. */
@@ -76,14 +76,48 @@ static void wait_for_usb(void)
     }
 }
 
-static int probe_root(const char *alias)
+static int probe_directory(const char *path)
 {
-    char path[8];
-    snprintf(path, sizeof(path), "%s/", alias);
     int fd = fileXioDopen(path);
     if (fd < 0) return fd;
     fileXioDclose(fd);
     return 0;
+}
+
+static int probe_root(const char *alias)
+{
+    char path[8];
+    snprintf(path, sizeof(path), "%s/", alias);
+    return probe_directory(path);
+}
+
+static int open_ata_iso(const char *path)
+{
+    enum { ATA_WAIT_STEPS = 40 };
+    if (strcmp(path, target.iso) || strncmp(path, "ata0:/", 6))
+        nx_sonic_native_failure("HDD ISO path did not match the launch request");
+
+    int fd = open(path, O_RDONLY);
+    if (fd >= 0) return fd;
+    int error = errno, root = -ENXIO, parent = -ENXIO;
+    for (unsigned attempt = 0; attempt <= ATA_WAIT_STEPS; ++attempt) {
+        root = probe_root("ata0:");
+        if (root == 0) {
+            // The volume may have appeared between open and the root probe.
+            fd = open(path, O_RDONLY);
+            if (fd >= 0) return fd;
+            error = errno;
+            char folder[NX_GAME_ISO_BYTES];
+            size_t length = (size_t)(strrchr(path, '/') - path);
+            memcpy(folder, path, length);
+            folder[length] = '\0';
+            parent = probe_directory(folder);
+            break;
+        }
+        if (attempt < ATA_WAIT_STEPS) wait_for_mount();
+    }
+    nx_sonic_native_log("ERROR: ATA root %d, ISO parent %d, open errno %d\n", root, parent, error);
+    return -1;
 }
 
 static int open_usb_iso(const char *path)
@@ -107,7 +141,7 @@ static int open_usb_iso(const char *path)
             wrong_volume = 1;
             close(fd);
         }
-        if (attempt < USB_WAIT_STEPS) wait_for_usb();
+        if (attempt < USB_WAIT_STEPS) wait_for_mount();
     }
 
     int usb0 = probe_root(aliases[0]), usb1 = probe_root(aliases[1]);
@@ -120,7 +154,7 @@ static int open_usb_iso(const char *path)
 
 int nx_game_native_open(const char *path)
 {
-    return target.usb ? open_usb_iso(path) : open(path, O_RDONLY);
+    return target.usb ? open_usb_iso(path) : open_ata_iso(path);
 }
 
 /* Retain the loader/adapter ABI while replacing its fixed-title implementation. */

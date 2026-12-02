@@ -1,0 +1,109 @@
+--- a/neutrino/ee/ee_core/src/padhook.c
++++ b/neutrino/ee/ee_core/src/padhook.c
+@@ -66,6 +66,31 @@
+ 
+ #include "igr_restart.inc"
+ 
++#include "neutrino_igr_restore.inc"
++
++extern void _start(void);
++
++static void nx_nexus_igr_reboot(void)
++{
++    SifExitIopHeap();
++    SifLoadFileExit();
++    SifExitRpc();
++
++    const uint32_t entry = (uint32_t)(uintptr_t)_start;
++    const uint32_t end = (uint32_t)(uintptr_t)eec.ModStorageEnd;
++    DIntr();
++    ee_kmode_enter();
++    nx_restore_eeload((volatile uint32_t *)0x80001000, (0x80030000 - 0x80001000) / 4, entry);
++    nx_restore_user_memory((volatile uint32_t *)0x80001000, (0x80080000 - 0x80001000) / 4, end);
++    ee_kmode_exit();
++    EIntr();
++
++    FlushCache(WRITEBACK_DCACHE);
++    FlushCache(INVALIDATE_ICACHE);
++    *GS_REG_BGCOLOR = COLOR_GREEN;
++    nx_igr_restart();
++}
++
+ static void luna_return_home(void)
+ {
+     char *argv[2];
+@@ -86,9 +111,7 @@
+     }
+ 
+     if (!_strcmp(eec.ExitPath, "nexus")) {
+-        SifExitIopHeap(); SifLoadFileExit(); SifExitRpc();
+-        FlushCache(WRITEBACK_DCACHE); FlushCache(INVALIDATE_ICACHE);
+-        nx_igr_restart();
++        nx_nexus_igr_reboot();
+     }
+     // The HDD-chain target deliberately does not remount the game drive from
+     // the resident IGR environment. Return through the standard PS2 browser
+@@ -146,6 +169,7 @@
+     SleepThread();
+ 
+     poweroff = (Pad_Data.combo_type == IGR_COMBO_R3_L3);
++    const int nexus_return = !(eec.flags & EECORE_FLAG_MMCE_MASK) && !_strcmp(eec.ExitPath, "nexus");
+ 
+     // A physical power-button press still uses the IOP shutdown endpoint.
+     // Never turn an accepted power-off request into a dashboard return.
+@@ -210,6 +234,9 @@
+     while (!SifIopSync()) {
+     }
+ 
++    // After IOP sync, return directly for Nexus sessions without card restoration.
++    if (nexus_return)
++        nx_nexus_igr_reboot();
+     ExecPS2(luna_return_home, &_gp, 0, NULL);
+     luna_igr_fail();
+ }
+--- a/opl/ee_core/src/padhook.c
++++ b/opl/ee_core/src/padhook.c
+@@ -145,6 +145,9 @@
+     // It will be woken up by our IGR interrupt handler
+     SleepThread();
+ 
++    const int trace = Pad_Data.combo_type == IGR_COMBO_START_SELECT &&
++                      !_strcmp(config->ExitPath, "nexus");
++    if (trace) BGCOLND(0xFFFFFF); /* White: restarting RPC. */
+     DPRINTF("IGR thread woken up!\n");
+ 
+     if (EnableDebug)
+@@ -163,7 +166,9 @@
+         if (EnableDebug)
+             DBGCOL(0xFF8000, IGR, "oplIGRShutdown()");
+ 
++        if (trace) BGCOLND(0x0080FF); /* Amber: shutdown RPC. */
+         oplIGRShutdown(0);
++        if (trace) BGCOLND(0xFF0000); /* Blue: sending the IOP reset. */
+ 
+         if (EnableDebug)
+             DBGCOL(0x0000FF, IGR, "Reset IOP");
+@@ -214,6 +219,7 @@
+         if (EnableDebug)
+             DBGCOL(0x00FFFF, IGR, "Waiting for IOP Reboot");
+ 
++        if (trace) BGCOLND(0xFFFF00); /* Cyan: waiting for IOP sync. */
+         while (!SifIopSync()) {
+             ;
+         }
+@@ -221,6 +227,7 @@
+         if (EnableDebug)
+             DBGCOL(0xFF80FF, IGR, "Initializing RPC and services");
+ 
++        if (trace) BGCOLND(0xFF00FF); /* Magenta: post-reset services. */
+         // Init RPC & CMD
+         SifInitRpc(0);
+         SifInitIopHeap();
+@@ -254,6 +261,7 @@
+         LoadFileExit();
+         SifExitRpc();
+ 
++        if (trace) BGCOLND(0x00FF00); /* Green: handing off to firmware. */
+         IGR_Exit(0);
+     } else {
+         if (EnableDebug)
