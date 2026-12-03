@@ -26,9 +26,24 @@ def replace_once(data, old, new):
     return data.replace(old, new)
 
 
-def build(reference, ps2dev, manual_scan=False):
+COMPACT_SECTORS = 8_388_608
+
+
+def compact_recovery(driver):
+    """Keep the resident recovery IRX and change its one 64-bit image bound."""
+    assert digest(driver) == '30ed93ea57c2805bc569a055f29086510e611e67206c14cf6b6db50e7ba7015e'
+    # control() stores transaction.bytes = 0x00000001c0000000.
+    # The high word is already correct for 4 GiB. Replace its low-word load.
+    anchor = struct.pack('<7I', 0x24030001, 0x3c010001, 0xac22a040,
+                         0x3c02c000, 0x3c010001, 0xac22a038, 0x3c020000)
+    updated = replace_once(driver, anchor, anchor[:12] + struct.pack('<I', 0x3c020000) + anchor[16:])
+    assert len(updated) == len(driver)
+    return updated
+
+
+def build(reference, ps2dev, manual_scan=False, compact=False):
     pilot = WORK / 'dev9-pilot-v01'
-    out = WORK / ('card-scan-v03' if manual_scan else 'live-library-v05')
+    out = WORK / ('card-scan-v03' if manual_scan else 'compact-card-v07' if compact else 'live-library-v05')
     out.mkdir(exist_ok=True)
     v02 = checked(WORK / 'sdr-resident-v02/NEXUS-SDR-RESIDENT-V02.ELF',
                   '6b1c9d817f5078efc153bd815272e88541e3a6b3ebba26c0d59f4a2d9b05fc19')
@@ -46,7 +61,7 @@ def build(reference, ps2dev, manual_scan=False):
                               b'#if defined(PSBBN_COMBINED_BUILD)')
         title = b'Nexus MMCE card scan v03'
     else:
-        title = b'Nexus MMCE saved library v05'
+        title = b'Nexus MMCE 4 GiB v07' if compact else b'Nexus MMCE saved library v05'
         source = replace_once(source, b'#include "mmce_scan.h"\n#include "collection_sync.h"',
                               b'#include "card_journal_recovery.h"')
         start = source.index(b'            stage = perf_begin("scan");')
@@ -73,6 +88,19 @@ def build(reference, ps2dev, manual_scan=False):
             ('block_rpc_irx','live-iop-v05/build/block_rpc.irx','ee01170b9c14349847b992cdc698ef056de43a3772e380dfc5a736f91ca77ebb'),
         ]:
             payloads[name]=checked(WORK/filename,pin)
+    if compact:
+        assert not manual_scan
+        # Keep the reference untouched. real_image.c and boot_launch.h both
+        # resolve this checked local header before the reference include path.
+        header = checked(ref / 'include/real_checks.h',
+                         'a9e64b92787a4bee62f35efb2f9a1ff49d143435ad57107af58bf25a1c100184')
+        header = replace_once(header, b'#define REAL_SECTORS 14680064U',
+                              f'#define REAL_SECTORS {COMPACT_SECTORS}U'.encode())
+        (out / 'real_checks.h').write_bytes(header)
+        source = replace_once(source, b'"7 GiB image size", "File reads >4 GiB"',
+                              b'"4 GiB image size", "Sampled image reads"')
+        (out / 'real_image.c').write_bytes(source)
+        payloads['collection_ata_irx'] = compact_recovery(payloads['collection_ata_irx'])
     asm = ['.data']
     for name, data in payloads.items():
         (out / (name + '.bin')).write_bytes(data)
@@ -113,6 +141,12 @@ def build(reference, ps2dev, manual_scan=False):
         assert b'Checking collection journal before opening saved library' in result
     receipt = dict(elf_sha256=digest(result), manual_scan=manual_scan,
                    unchanged_v02_payloads=sum(module(v02,n)==payloads.get(n) for n in names), hardware_tested=False)
+    if compact:
+        prior = checked(WORK / 'live-library-v05/NEXUS-MMCE.ELF',
+                        'c6f071bd6e5ca4cda983c3ad9231e0e30e36a2edce24ea9dde82b3cd28c178e1')
+        assert all(module(prior, n) == data for n, data in payloads.items() if n != 'collection_ata_irx')
+        receipt.update(sectors=COMPACT_SECTORS, unchanged_v06_payloads=len(payloads)-1,
+                       recovery_sha256=digest(payloads['collection_ata_irx']))
     if manual_scan:
         receipt['mmceman_scan_sha256'] = digest(payloads['mmceman_scan_irx'])
     (out / 'receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
@@ -123,6 +157,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('reference', type=Path)
     parser.add_argument('ps2dev', type=Path)
-    parser.add_argument('--manual-scan', action='store_true', help='rebuild the separate v03 diagnostic ELF')
+    variant = parser.add_mutually_exclusive_group()
+    variant.add_argument('--manual-scan', action='store_true', help='rebuild the separate v03 diagnostic ELF')
+    variant.add_argument('--compact', action='store_true', help='build the 4 GiB v07 MMCE launcher')
     opts = parser.parse_args()
-    build(opts.reference.resolve(), opts.ps2dev.resolve(), opts.manual_scan)
+    build(opts.reference.resolve(), opts.ps2dev.resolve(), opts.manual_scan, opts.compact)

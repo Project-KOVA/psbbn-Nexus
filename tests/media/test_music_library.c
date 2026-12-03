@@ -3,6 +3,7 @@
 #include "mp3_stream.h"
 #include "music_map.h"
 #include "music_source.h"
+#include "nexus_mmce_internal.h"
 #include <assert.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -29,7 +30,7 @@ int nxmp3_original_open(const char *p,int flags,int mode){
  if(!strcmp(p,NXMP3_MAP_PATH)||!strcmp(p,NXMP3_REFRESH_MAP)){fd=open(map_path,flags,mode);map_fd=fd;return fd;}
  if(!strcmp(p,NXMP3_REFRESH_PENDING))return refresh_pending?open("/dev/null",O_RDONLY):-1;
  if(missing)return -1;
- if(!strcmp(p,"/dev/hda")){fd=open(image,flags,mode);raw_fd=fd;return fd;}
+ if(!strcmp(p,NX_MMCE_INTERNAL_PATH)){fd=open(image,flags,mode);raw_fd=fd;return fd;}
  return open(local(p),flags,mode);
 }
 int nxmp3_original_read(int fd,void *p,unsigned int n){
@@ -45,7 +46,7 @@ int nxmp3_original_lock(pthread_mutex_t *m){return pthread_mutex_lock(m);}
 int nxmp3_original_unlock(pthread_mutex_t *m){return pthread_mutex_unlock(m);}
 int nxmp3_raw_fstat64(int fd,void *p){
  struct stat st;unsigned int *words=p;assert(!fstat(fd,&st));memset(p,0,104);
- words[6]=fd==raw_fd?(wrong_device?0100000:0060000):0100000;words[10]=0x300;
+ words[6]=fd==raw_fd?(wrong_device?0100000:0060000):0100000;words[10]=NX_MMCE_INTERNAL_RDEV;
  words[14]=(unsigned int)st.st_size;words[15]=(unsigned int)((uint64_t)st.st_size>>32);return 0;
 }
 int nxmp3_original_ioctl(int fd,unsigned int op,void *p){
@@ -87,6 +88,14 @@ int main(int argc,char **argv){
   snprintf(alias,sizeof(alias),NXMP3_MANAGED_ROOT "%c%08x/track%02u.pcm",refresh?'R':'A',r.album,r.track);
   if(refresh){refresh_pending=1;assert(nxmp3_player_open(alias,0,0)==-1);refresh_pending=0;}
   fd=nxmp3_player_open(alias,0,0);assert(fd>=0);assert(nxmp3_player_open(alias,0,0)==-1);
+  if (refresh) {
+   const unsigned int stock_read = 282240;
+   unsigned char *batch = malloc(stock_read);
+   assert(batch && r.pcm_bytes >= stock_read);
+   assert(nxmp3_player_read(fd, batch, stock_read) == (int)stock_read);
+   assert(!memcmp(batch, pcm, stock_read));
+   free(batch);
+  }
   before=reads;assert(nxmp3_player_seek(fd,0,2)==(int)r.pcm_bytes&&reads==before);assert(nxmp3_player_read(fd,buf,4)==0);
   assert(nxmp3_player_seek(fd,0,0)==0);assert(nxmp3_player_read(fd,buf,sizeof(buf))==(int)sizeof(buf));assert(!memcmp(buf,pcm,sizeof(buf)));
   assert(nxmp3_player_seek(fd,(int)r.pcm_bytes/2,0)==(int)r.pcm_bytes/2);n=nxmp3_player_read(fd,buf,sizeof(buf));assert(n==(int)sizeof(buf)&&!memcmp(buf,pcm+r.pcm_bytes/2,sizeof(buf)));

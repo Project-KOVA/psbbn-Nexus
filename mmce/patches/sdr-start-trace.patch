@@ -1,0 +1,160 @@
+--- /dev/null
++++ b/vendor/sdrdrv/src/nexus_sound_trace.h
+@@ -0,0 +1,21 @@
++/* SPDX-License-Identifier: AFL-2.0
++ * Send best-effort, one-shot startup milestones to the EE. Each send has its
++ * own permanent DMA source, including when LOADFILE has not returned yet.
++ */
++#ifndef NEXUS_SOUND_TRACE_H
++#define NEXUS_SOUND_TRACE_H
++#include <sifcmd.h>
++#undef index /* sysclib defines index as a builtin after this SDK type is declared. */
++
++static void nexus_sound_trace(unsigned int reg, unsigned int stage)
++{
++    static struct {
++        SifCmdSRegData_t message;
++        unsigned int padding[2];
++    } packets[8] __attribute__((aligned(16)));
++    SifCmdSRegData_t *msg = &packets[stage].message;
++    msg->index = reg;
++    msg->value = stage;
++    sceSifSendCmd(SIF_CMD_SET_SREG, msg, sizeof(*msg), NULL, NULL, 0);
++}
++#endif
+--- a/vendor/sdrdrv/src/imports.lst
++++ b/vendor/sdrdrv/src/imports.lst
+@@ -41,6 +41,7 @@
+ loadcore_IMPORTS_end
+ 
+ sifcmd_IMPORTS_start
++  I_sceSifSendCmd
+ I_sceSifInitRpc
+ I_sceSifBindRpc
+ I_sceSifCallRpc
+--- a/vendor/sdrdrv/src/sdd_main.c
++++ b/vendor/sdrdrv/src/sdd_main.c
+@@ -9,6 +9,7 @@
+ */
+ 
+ #include <sdr_i.h>
++#include "nexus_sound_trace.h"
+ 
+ IRX_ID("sdr_driver", 4, 1);
+ // Based on the module from SDK 3.1.0.
+@@ -32,9 +33,11 @@
+ 	// Unofficial: make local
+ 	int initial_priority_main;
+ 
++	nexus_sound_trace(29, 1);
+ 	CpuSuspendIntr(&state);
+ 	code = RegisterLibraryEntries(&_exp_sdrdrv);
+ 	CpuResumeIntr(state);
++	nexus_sound_trace(29, 2);
+ 	if ( code )
+ 		return 1;
+ 	START_LOG("SDR driver version 4.0.1 (C) SCEI\n");
+@@ -88,6 +91,7 @@
+ 	thprarm.stacksize = 4096;
+ 	thprarm.option = 0;
+ 	thprarm.priority = initial_priority_main;
++	nexus_sound_trace(29, 3);
+ 	g_sdrInfo.m_thid_main = CreateThread(&thprarm);
+ 	if ( g_sdrInfo.m_thid_main <= 0 )
+ 	{
+@@ -95,6 +99,7 @@
+ 		g_sdrInfo.m_thid_main = 0;
+ 		return 1;
+ 	}
++	nexus_sound_trace(29, 4);
+ 	if ( StartThread(g_sdrInfo.m_thid_main, &g_sdrInfo) < 0 )
+ 	{
+ 		DeleteThread(g_sdrInfo.m_thid_main);
+@@ -102,6 +107,7 @@
+ 		ReleaseLibraryEntries(&_exp_sdrdrv);
+ 		return 1;
+ 	}
++	nexus_sound_trace(29, 5);
+ 	START_LOG(" Exit rsd_main \n");
+ 	return 2;
+ }
+--- a/vendor/sdrdrv/src/sdd_com.c
++++ b/vendor/sdrdrv/src/sdd_com.c
+@@ -9,6 +9,7 @@
+ */
+ 
+ #include <sdr_i.h>
++#include "nexus_sound_trace.h"
+ 
+ static void *sdrFunc(int fno, void *buffer, int length);
+ 
+@@ -42,15 +43,20 @@
+ 	SdrInfo *si;
+ 	int i;
+ 
++	nexus_sound_trace(30, 1);
+ 	si = (SdrInfo *)arg;
+ 	si->m_rpc_qd = &rpc_qd;
+ 	si->m_rpc_sd = &rpc_sd;
+ 	sceSifInitRpc(0);
++	nexus_sound_trace(30, 2);
+ 	sceSifSetRpcQueue(&rpc_qd, GetThreadId());
++	nexus_sound_trace(30, 3);
+ 	sceSifRegisterRpc(&rpc_sd, sce_SDR_DEV, sdrFunc, rpc_arg, 0, 0, &rpc_qd);
++	nexus_sound_trace(30, 4);
+ 	// Unofficial: was inlined
+ 	for ( i = 0; i < 16; i += 1 )
+ 		sceSdrSetUserCommandFunction(rSdUserCommandMin + (i * 0x10), NULL);
++	nexus_sound_trace(30, 5);
+ 	sceSifRpcLoop(&rpc_qd);
+ }
+ 
+--- a/src/sound_start.h
++++ b/src/sound_start.h
+@@ -2,7 +2,18 @@
+  * Keep the EE responsive while an IOP sound module starts. A pending RPC's
+  * storage must stay alive on timeout; never cancel it, reset or enter Linux.
+  */
++#include <sifcmd.h>
+ extern void *_gp;
++static void nexus_show_sound_trace(void)
++{
++    static const char *const main_stage[] = {"unseen", "entered", "exports returned",
++        "creating thread", "starting thread", "returning resident"};
++    static const char *const rpc_stage[] = {"unseen", "entered", "RPC initialized",
++        "registering service", "service registered", "entering RPC loop"};
++    unsigned int m = sceSifGetSreg(29), r = sceSifGetSreg(30);
++    report("SDR main: %s (%u)\nSDR RPC: %s (%u)\n",
++           m < 6 ? main_stage[m] : "unknown", m, r < 6 ? rpc_stage[r] : "unknown", r);
++}
+ static unsigned char sound_start_stack[32768] __attribute__((aligned(16)));
+ static struct {
+     unsigned char *data;
+@@ -43,6 +54,12 @@
+     ee_thread_t thread;
+     ee_thread_status_t status;
+     int id, i, phase = -1, current;
++    int trace = !strcmp(name, "sdrdrv");
++    if (trace) {
++        sceSifSetSreg(29, 0);
++        sceSifSetSreg(30, 0);
++        report("Nexus SDR trace v01\n");
++    }
+     memset(&sound_start_work, 0, sizeof(sound_start_work));
+     sound_start_work.data = data; sound_start_work.size = size;
+     sound_start_work.id = sound_start_work.result = -1;
+@@ -65,12 +82,14 @@
+     }
+     if (!sound_start_work.done) {
+         report("Sound %s timed out during %s.\n", name, phases[sound_start_work.phase]);
++        if (trace) nexus_show_sound_trace();
+         report("Linux not started. Restart the console; do not wait at Loading.\n");
+         /* RPC may still reference the worker stack. Keep it and its IOP alive. */
+         for (;;) storage_wait(1000000);
+     }
+     /* The worker has finished all RPC/DMA; stopping a not-yet-dormant tail is safe. */
+     TerminateThread(id); DeleteThread(id);
++    if (trace) nexus_show_sound_trace();
+     report("Module %s: id=%d start=%d\n", name, sound_start_work.id, sound_start_work.result);
+     return sound_start_work.id >= 0 && (sound_start_work.result == 0 || sound_start_work.result == 2);
+ }

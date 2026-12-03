@@ -2,6 +2,7 @@
 #include "nexus_mmce_browse.h"
 #include "nexus_exfat.h"
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -21,10 +22,17 @@ static int transact(int fd, struct nx_mmce_browse *q)
 #else
     for(n=0;n<100;n++) {
         result=ioctl(fd,NX_MMCE_IOCTL,q);
-        if(result==0)return q->result;
-        if(errno!=EAGAIN&&errno!=EINTR)return -1;
+        if(result==0) {
+            if(q->result<0)fprintf(stderr,"MMCE operation %u (%s, cursor %u) returned %d\n",
+                                  q->operation,q->path,q->cursor,q->result);
+            return q->result;
+        }
+        /* A completed bind can still return no server during registration.
+         * ENODEV occurs before a directory operation was issued. */
+        if(errno!=EAGAIN&&errno!=EINTR&&errno!=ENODEV)break;
         usleep(10000);
     }
+    fprintf(stderr,"MMCE ioctl %u (%s, cursor %u): %s\n",q->operation,q->path,q->cursor,strerror(errno));
     return -1;
 #endif
 }
@@ -89,7 +97,14 @@ int nx_mmce_walk(int fd,nx_exfat_visitor visitor,void *context)
         }
         memset(&q,0,sizeof(q));q.operation=NX_MMCE_DIR_CLOSE;q.cursor=cursor;
         closed=transact(fd,&q);
-        if(rv<0||closed<0||!system_folder)goto done;
+        if(rv<0||closed<0)goto done;
+        /* The resident bridge is bound to the boot card. A confirmed media
+         * directory is enough to continue when the system folder is omitted
+         * from the listing. Refuse an unidentified empty root. */
+        if(!prefix&&!system_folder&&tail==1) {
+            fprintf(stderr,"MMCE root has no identifiable system or game directory\n");
+            goto done;
+        }
     }
     ok=1;
 done:

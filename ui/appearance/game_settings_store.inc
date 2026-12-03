@@ -188,9 +188,9 @@ static int settings_save(const char *path, struct game_preferences value)
     return save_title_state(path, record, NEXUS_OPL_PREVIEW ? sizeof(record) : 8);
 }
 
-static int settings_ps1_card_save(const char *path, int choice)
+static int settings_use_shared_ps1_pair(const char *path)
 {
-    unsigned char record[] = {'N', 'X', 'P', 'V', (unsigned char)choice};
+    const unsigned char record[] = {'N', 'X', 'P', 'V', NX_PS1_CARD_SHARED};
     return save_title_state(path, record, sizeof(record));
 }
 

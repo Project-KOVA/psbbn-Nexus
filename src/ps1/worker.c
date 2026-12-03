@@ -78,13 +78,35 @@ static int card_preference(struct nx_ps1_request *request)
         else request->card_mode=data[4];
     }
     free(data);
-    return status<0?-1:0;
+    return status;
+}
+static int per_game_card_found(void *context,const char *path,const struct nx_exfat_file *file)
+{
+    (void)context;(void)path;(void)file;
+    return NX_EX_END;
+}
+/* Initialize the shared default when neither a user choice nor an existing
+ * per-game save or disc assignment binds this title to another card mode. */
+static int shared_card_default(struct nx_exfat *v,struct nx_ps1_request *r)
+{
+    char name[48],path[1024];int status;
+    struct stat st;
+    snprintf(name,sizeof(name),"set-%016llx",(unsigned long long)r->id);
+    if(!state_path(path,name)||!lstat(path,&st)||errno!=ENOENT)return 0;
+    snprintf(name,sizeof(name),"POPS/CARDS/NX_%016llx",(unsigned long long)r->id);
+    if(nx_exfat_walk_under(v,name,per_game_card_found,NULL)!=NX_EX_OK)return 0;
+    snprintf(name,sizeof(name),"card-%016llx",(unsigned long long)r->id);
+    status=store_state(name,"NXPV\1",5,0);
+    if(status==1)return card_preference(r)<0?-1:0;
+    if(status)return -1;
+    r->card_mode=NX_PS1_CARD_SHARED;
+    return 0;
 }
 static int refresh(struct nx_exfat *volume)
 {
     struct nx_ps1_catalog c;struct scan scan;unsigned char marker[16]={0},available[NX_PS1_RECORDS]={0};
     unsigned char *previous=NULL,*encoded=NULL;size_t previous_bytes=0,bytes=0;
-    unsigned pass,i,published,art_count;int initial,status,result=-1,enabled,firmware;char *error=NULL;sqlite *db=NULL;struct stat st;
+    unsigned pass,i,published,art_count;int initial,status,result=-1,enabled,firmware,shared_cards;char *error=NULL;sqlite *db=NULL;struct stat st;
     memset(&c,0,sizeof(c));nx_ps1_marker(volume,marker);stage="saved PS1 catalog";
     status=catalog_load(&c);initial=status==1;
     if(initial){c.next_id=1;c.offset=volume->offset;c.volume_bytes=volume->length;c.serial=volume->serial;}
@@ -104,10 +126,15 @@ static int refresh(struct nx_exfat *volume)
         volume->cached_fat_sector=UINT32_MAX;
     }
     c.generation++;enabled=runtime_enabled();firmware=nx_ps1_firmware(volume)==0;
+    shared_cards=enabled&&firmware&&!nx_ps1_shared_cards(volume);
     for(i=0;i<c.count;i++) {
         struct nx_ps1_request request;
-        if(enabled&&firmware&&nx_ps1_catalog_select(&c,c.records[i].id,c.generation,&request)&&
-           !card_preference(&request)&&!nx_ps1_cards(volume,&request))available[i]=1;
+        if(enabled&&firmware&&nx_ps1_catalog_select(&c,c.records[i].id,c.generation,&request)){
+            status=card_preference(&request);
+            if(status<0)continue;
+            if(status==1&&shared_cards&&shared_card_default(volume,&request))goto end;
+            available[i]=request.card_mode==NX_PS1_CARD_SHARED?shared_cards:!nx_ps1_cards(volume,&request);
+        }
     }
     stage="PS1 publication";
     if(nx_ps1_catalog_encode(&c,&encoded,&bytes)||lstat(database,&st)||!S_ISREG(st.st_mode))goto end;
@@ -134,7 +161,7 @@ static int launch(struct nx_exfat *volume,const char *uri)
     memset(&c,0,sizeof(c));stage="selected PS1 validation";
     if(!state_path(path,"incomplete")||lstat(path,&st)==0||errno!=ENOENT||!runtime_enabled()||
        !nx_ps1_uri_id(uri,&id)||catalog_load(&c)||!nx_ps1_catalog_select(&c,id,c.generation,&request)||
-       card_preference(&request)||nx_ps1_resolve(volume,&request)||nx_ps1_dependencies(volume,&request)||!nx_ps1_token_encode(&request,token))goto end;
+       card_preference(&request)<0||nx_ps1_resolve(volume,&request)||nx_ps1_dependencies(volume,&request)||!nx_ps1_token_encode(&request,token))goto end;
     if(!store("launch",token,strlen(token)+1))result=0;
 end:nx_ps1_catalog_free(&c);return result;
 }

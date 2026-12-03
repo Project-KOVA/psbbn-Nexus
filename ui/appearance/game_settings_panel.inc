@@ -123,7 +123,7 @@ static int settings_row_count(void)
     if (settings.page == SETTINGS_COMPAT)
         return 1 + (settings_uses_opl() ? sizeof(opl_modes) / sizeof(*opl_modes) :
                     sizeof(settings_modes) / sizeof(*settings_modes));
-    static const unsigned char counts[] = {0, 4, 3, SETTINGS_DISPLAY_COUNT, 0, 0, 3, 3, 2};
+    static const unsigned char counts[] = {0, 4, 3, SETTINGS_DISPLAY_COUNT, 0, 0, 3, 3, 1};
     return counts[settings.page] + 3 * (settings.page == SETTINGS_MAIN && settings.opl_available);
 }
 
@@ -349,8 +349,8 @@ static const char *settings_row_name(int i, int *checked, int *disabled)
         *checked = settings.value.logo == i;
         return logo_names[i];
     case SETTINGS_PS1_CARD:
-        *checked = settings.ps1_card == i;
-        return i == NX_PS1_CARD_GAME ? "Per-game PS1 Pair" : "Shared PS1 Pair";
+        *checked = settings.ps1_card == NX_PS1_CARD_SHARED;
+        return "Shared PS1 Pair";
     default:
         return "Back";
     }
@@ -504,7 +504,6 @@ static int settings_open(void *amx, unsigned held, int carousel, int offset, int
         settings.page = SETTINGS_PS1_CARD;
         settings.ps1_card = settings_ps1_card_load(settings.path);
         if (settings.ps1_card < 0) settings.status = "Saved card choice could not be read";
-        else settings.cursor = settings.ps1_card;
     } else if (!supported) {
         settings.page = SETTINGS_UNAVAILABLE;
         settings.status = "Unavailable for this entry";
@@ -616,11 +615,10 @@ static void settings_frame(void *amx, unsigned held, int offset, int *buffer)
         int next = settings.cursor + ((pressed & DOWN) != 0) - ((pressed & UP) != 0);
         if (next >= 0 && next < settings_row_count()) settings.cursor = next;
     } else if (settings.page == SETTINGS_PS1_CARD) {
-        if (settings.cursor == NX_PS1_CARD_SHARED &&
-            guest_call(0x911ba0, "/opt0/bn/nexus/library/ps1/worker shared-card", 0, 0, 0)) {
+        if (guest_call(0x911ba0, "/opt0/bn/nexus/library/ps1/worker shared-card", 0, 0, 0)) {
             settings.status = "Shared pair unavailable. Check Browse";
-        } else if (settings_ps1_card_save(settings.path, settings.cursor)) {
-            settings.ps1_card = settings.cursor;
+        } else if (settings_use_shared_ps1_pair(settings.path)) {
+            settings.ps1_card = NX_PS1_CARD_SHARED;
             settings.status = "Memory card choice saved";
         } else {
             settings.status = "Could not save memory card choice";

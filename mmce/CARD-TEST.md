@@ -1,0 +1,12 @@
+# Nexus MMCE card test v01
+
+Use a spare exFAT microSD in a MemCard PRO2 with MMCE enabled. Allow at least 7.1 GiB free. The PSBBN system and test catalog live inside the image on this card. Use a separate backed-up or spare Nexus hybrid internal HDD for the second test. Browse can provision virtual cards and edit saves on that HDD.
+
+1. With the console off, put the supplied `PSBBN` folder and `NEXUS-MMCE.ELF` at the root of the spare microSD. The 7 GiB `PSBBN/psbbn.img` is an ordinary file. Extract to an empty card folder so the image stays paired with its own `real-checks.bin` and starts without an older journal. Leave existing working cards and their images aside.
+2. With the internal drive absent, use your MMCE-capable ELF launcher to start `mmce0:/NEXUS-MMCE.ELF` (or `mmce1:/` for the other slot). Use one MMCE boot profile. This package assumes your console already has a way to start an ELF from the card. Check dashboard entry, controller navigation, audible sound and Navigator Shut Down. If boot stops, photograph the last screen. After power-off, keep `PSBBN/NEXUS-BOOT.log`.
+3. Power off before connecting a spare Nexus hybrid APA/exFAT HDD. Boot the same ELF. Use **Game Collection → Refresh Library** and look for one known title in CD or DVD on the internal exFAT volume. The saved library loads at startup. PS2 and PS1 game launch and native app launch are disabled in this build. Game and music discovery on the microSD outside the system image is still pending.
+4. For Music, put one supported 44.1 kHz MP3 under `Music/` on the test HDD. Open **Channels → Music Channel → Refresh Music → Check Status**, then try the track in Collection.
+5. On the spare HDD only, open **Browse → Virtual MC**. Fixed-card provisioning can create two 64 MiB PS2 cards and two PS1 cards. Allow it to finish. Use expendable saves for Copy, Move and Delete. Leave the same HDD connected through completion and recovery. In-game saves require a later launch build.
+6. Report the console model, MemCard PRO2 firmware and slot, adapter, last screen, and the result of each step. If the first boot stalls, `comparison/NEXUS-CARD-ONLY.ELF` runs the same card image with physical IDE disabled. Copy it to the card and run it through the same launcher.
+
+The card log ends before Linux takes control. Use the console shutdown action and wait for power-off before removing media. Durable card flush and physical boot, sound, HDD reads, and save handling are still under test.

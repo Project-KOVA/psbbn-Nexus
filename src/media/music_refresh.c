@@ -11,11 +11,14 @@
 #include "sqlite.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -28,6 +31,8 @@
 static const char *catalog_dir = NXMP3_CATALOG_DIR, *music_dir = MUSIC_DIR;
 static const char *disk_path = NX_MMCE_INTERNAL_PATH;
 static char map_path[1024], pending_path[1024], database[1024], lock_path[1024];
+static char checkpoint[1024], catalog_copy[1024], damaged[1024], damaged_journal[1024], journal[1024];
+static const char pending_marker[] = "NXM1\n";
 static const char *const schema =
     "CREATE TABLE NexusMusicTrack (path TEXT PRIMARY KEY, folder TEXT, album INTEGER, track INTEGER,"
     " serial TEXT, bytes INTEGER, modified TEXT, crc TEXT, pcm INTEGER, title TEXT, albumname TEXT,"
@@ -91,6 +96,146 @@ static int publish(const char *path, const char *dir, const void *data, size_t s
     if (!result && (rename(temp, path) || sync_dir(dir))) result = -1;
     if (result) unlink(temp);
     return result;
+}
+
+enum catalog_result { CATALOG_OK, CATALOG_ERROR, CATALOG_DAMAGED };
+
+static int checked_page(void *out, int count, char **values, char **columns)
+{
+    int *rows = out;
+    (void)columns;
+    if (count != 1 || !values[0] || strcmp(values[0], "ok")) return 1;
+    ++*rows;
+    return 0;
+}
+
+/* SQLite 2 can fault inside sqlite_open on a torn catalog. Only the child
+ * touches unchecked SQLite pages. An I/O or lock failure is inconclusive. */
+static int check_catalog(const char *path)
+{
+    static const char header[] = "** This file contains an SQLite 2.1 database **";
+    char found[sizeof(header)];
+    struct stat st;
+    char *error = NULL;
+    sqlite *db;
+    int integrity = 0, layout = 0, fd, rc;
+    ssize_t size;
+    if (lstat(path, &st)) return errno == ENOENT ? CATALOG_DAMAGED : CATALOG_ERROR;
+    if (!S_ISREG(st.st_mode)) return CATALOG_ERROR;
+    if (st.st_size < 1024 || st.st_size % 1024) return CATALOG_DAMAGED;
+    fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return CATALOG_ERROR;
+    do { size = read(fd, found, sizeof(found)); } while (size < 0 && errno == EINTR);
+    close(fd);
+    if (size < 0) return CATALOG_ERROR;
+    if (size != sizeof(found) || memcmp(found, header, sizeof(found))) return CATALOG_DAMAGED;
+    db = sqlite_open(path, 0600, &error);
+    if (!db) {
+        rc = error && !strcmp(error, sqlite_error_string(SQLITE_CORRUPT)) ? CATALOG_DAMAGED : CATALOG_ERROR;
+        fprintf(stderr, "Music catalog open failed: %s\n", error ? error : "no SQLite error reported");
+        sqlite_freemem(error);
+        return rc;
+    }
+    rc = sqlite_exec(db, "PRAGMA integrity_check", checked_page, &integrity, NULL);
+    if (!rc && integrity == 2)
+        rc = sqlite_exec(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='SCEI_Jukebox'",
+                         number, &layout, NULL);
+    sqlite_close(db);
+    if (rc || integrity != 2 || layout != 1)
+        fprintf(stderr, "Music catalog check failed: SQLite status %d, integrity rows %d, schema rows %d\n",
+                rc, integrity, layout);
+    if (rc == SQLITE_CORRUPT || rc == SQLITE_ABORT || (!rc && (integrity != 2 || layout != 1)))
+        return CATALOG_DAMAGED;
+    return rc ? CATALOG_ERROR : CATALOG_OK;
+}
+
+static int copy_catalog(const char *source, const char *dest)
+{
+    char buffer[4096];
+    struct stat st;
+    int fd = open(source, O_RDONLY | O_NOFOLLOW | O_NONBLOCK), out = -1, rc = -1;
+    if (fd < 0) return -1;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || (unlink(dest) && errno != ENOENT)) goto done;
+    out = open(dest, O_WRONLY | O_CREAT | O_EXCL, st.st_mode & 0777);
+    if (out < 0) goto done;
+    for (;;) {
+        ssize_t size = read(fd, buffer, sizeof(buffer)), done = 0;
+        if (size < 0 && errno == EINTR) continue;
+        if (size < 0) break;
+        if (!size) {
+            rc = fsync(out);
+            break;
+        }
+        while (done < size) {
+            ssize_t written = write(out, buffer + done, size - done);
+            if (written < 0 && errno == EINTR) continue;
+            if (written <= 0) goto done;
+            done += written;
+        }
+    }
+done:
+    if (out >= 0 && close(out)) rc = -1;
+    close(fd);
+    return rc;
+}
+
+/* While the parent holds SQLite's transaction lock, use a different process
+ * to copy the file. Closing a raw descriptor in the parent drops its locks. */
+static int catalog_child(const char *source, int copy)
+{
+    const struct rlimit no_core = {0, 0};
+    int status;
+    pid_t waited, child = fork();
+    if (!child) {
+        setrlimit(RLIMIT_CORE, &no_core);
+        alarm(60);
+        if (copy && copy_catalog(source, catalog_copy)) _exit(CATALOG_ERROR);
+        _exit(check_catalog(copy ? catalog_copy : source));
+    }
+    if (child < 0) return CATALOG_ERROR;
+    do { waited = waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
+    if (waited != child) return CATALOG_ERROR;
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    if (WIFSIGNALED(status)) {
+        int signal = WTERMSIG(status);
+        fprintf(stderr, "Music catalog check process stopped with signal %d\n", signal);
+        if (signal == SIGSEGV || signal == SIGBUS) return CATALOG_DAMAGED;
+    }
+    return CATALOG_ERROR;
+}
+
+static int save_checkpoint(sqlite *db)
+{
+    int rc;
+    if (query(db, "BEGIN")) return -1;
+    rc = catalog_child(database, 1);
+    if (query(db, "ROLLBACK") || rc != CATALOG_OK) return -1;
+    /* The legacy ext2 fsync does not cover allocation bitmaps. Persist the
+     * allocated copy before making it the checkpoint, then sync the rename. */
+    sync();
+    if (rename(catalog_copy, checkpoint) || sync_dir(catalog_dir)) return -1;
+    sync();
+    return 0;
+}
+
+static int preserve_corruption(const char *path, const char *saved, int remove)
+{
+    struct stat st;
+    if (lstat(path, &st)) return errno == ENOENT ? 0 : -1;
+    if (!S_ISREG(st.st_mode)) return -1;
+    if (link(path, saved) && (errno != EEXIST || lstat(saved, &st) || !S_ISREG(st.st_mode))) return -1;
+    return sync_dir(catalog_dir) || (remove && unlink(path));
+}
+
+static int restore_checkpoint(void)
+{
+    if (catalog_child(checkpoint, 1) != CATALOG_OK) return -1;
+    sync();
+    if (publish(pending_path, catalog_dir, pending_marker, sizeof(pending_marker) - 1) ||
+        preserve_corruption(database, damaged, 0) || preserve_corruption(journal, damaged_journal, 1) ||
+        sync_dir(catalog_dir) || rename(catalog_copy, database) || sync_dir(catalog_dir)) return -1;
+    sync();
+    return 0;
 }
 
 static int read_disk(void *ctx, uint64_t offset, void *out, size_t size)
@@ -318,29 +463,6 @@ static struct manifest *snapshot(sqlite *db)
     return manifest;
 }
 
-static int finish_publish(const struct manifest *manifest)
-{
-    unsigned bytes = 24 + manifest->count * NXMP3_MAP_RECORD;
-    if (publish(map_path, catalog_dir, manifest->data, bytes) || unlink(pending_path)) return -1;
-    return sync_dir(catalog_dir);
-}
-
-/* The database commits the active paths and the stock rows together. The
- * marker blocks playback until the derived map reflects that transaction. */
-static int recover(sqlite *db)
-{
-    struct manifest *manifest;
-    struct stat st;
-    int result;
-    if (lstat(pending_path, &st)) return errno == ENOENT ? 0 : -1;
-    if (!S_ISREG(st.st_mode)) return -1;
-    manifest = snapshot(db);
-    if (!manifest) return -1;
-    result = finish_publish(manifest);
-    free(manifest);
-    return result;
-}
-
 static int directory(const char *path)
 {
     struct stat st;
@@ -365,6 +487,62 @@ static int prepare_album(void *ctx, int count, char **v, char **columns)
     /* The stock album reader expects a zero bitrate stub. VFAT is separate
      * from the database and always receives this idempotent metadata first. */
     return errno != ENOENT || publish(bitrate, dir, zero, sizeof(zero));
+}
+
+static int matches_map(const struct manifest *manifest)
+{
+    unsigned char buffer[4096];
+    unsigned offset = 0, bytes = 24 + manifest->count * NXMP3_MAP_RECORD;
+    struct stat st;
+    int fd = open(map_path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return 0;
+    if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size == (off_t)bytes) {
+        while (offset < bytes) {
+            unsigned length = bytes - offset < sizeof(buffer) ? bytes - offset : sizeof(buffer);
+            ssize_t got = read(fd, buffer, length);
+            if (got < 0 && errno == EINTR) continue;
+            if (got <= 0 || memcmp(buffer, manifest->data + offset, (size_t)got)) break;
+            offset += (unsigned)got;
+        }
+    }
+    close(fd);
+    return offset == bytes;
+}
+
+/* The marker blocks playback until the map reflects the catalog transaction. */
+static int finish_publish(const struct manifest *manifest)
+{
+    unsigned bytes = 24 + manifest->count * NXMP3_MAP_RECORD;
+    if (!matches_map(manifest) && publish(map_path, catalog_dir, manifest->data, bytes)) return -1;
+    sync();
+    return unlink(pending_path) || sync_dir(catalog_dir);
+}
+
+static int recover(sqlite *db, int boot)
+{
+    struct manifest *manifest;
+    struct stat st;
+    int pending, has_schema = 0, result = -1;
+    pending = lstat(pending_path, &st) == 0;
+    if ((pending && !S_ISREG(st.st_mode)) || (!pending && errno != ENOENT)) return -1;
+    if (!pending && !boot) return 0;
+    if (sqlite_exec(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='NexusMusicTrack'",
+                    number, &has_schema, NULL)) return -1;
+    /* A checkpoint from before the first import has only stock Music rows. */
+    if (!has_schema) {
+        if (!pending) return 0;
+        if ((unlink(map_path) && errno != ENOENT) || unlink(pending_path)) return -1;
+        return sync_dir(catalog_dir);
+    }
+    manifest = snapshot(db);
+    if (!manifest) return -1;
+    if (!pending && matches_map(manifest)) result = 0;
+    else if ((pending || !publish(pending_path, catalog_dir, pending_marker, sizeof(pending_marker) - 1)) &&
+             (!manifest->count || (!directory(music_dir) && !sqlite_exec(db,
+                 "SELECT DISTINCT album FROM NexusMusicTrack WHERE active=1", prepare_album, NULL, NULL))))
+        result = finish_publish(manifest);
+    free(manifest);
+    return result;
 }
 
 static int rebuild_rows(sqlite *db)
@@ -453,9 +631,8 @@ static int open_volume(struct scan *scan)
            nx_exfat_open(&scan->volume, &reader, layout.exfat_offset, layout.exfat_length) || !scan->volume.serial;
 }
 
-static int refresh(sqlite *db, unsigned *added, unsigned *removed, unsigned *skipped)
+static int refresh(sqlite *db, unsigned *added, unsigned *removed, unsigned *skipped, int *published)
 {
-    static const char marker[] = "NXM1\n";
     struct scan *scan = calloc(1, sizeof(*scan));
     struct manifest *manifest = NULL;
     struct stat map_stat;
@@ -488,12 +665,12 @@ static int refresh(sqlite *db, unsigned *added, unsigned *removed, unsigned *ski
         sqlite_create_function(db, "nx_track", 1, sql_track, NULL) ||
         sqlite_create_function(db, "nx_duration", 1, sql_duration, NULL) || rebuild_rows(db)) goto done;
     manifest = snapshot(db);
-    if (!manifest || publish(pending_path, catalog_dir, marker, sizeof(marker) - 1) || query(db, "COMMIT")) goto done;
+    if (!manifest || publish(pending_path, catalog_dir, pending_marker, sizeof(pending_marker) - 1) || query(db, "COMMIT")) goto done;
     result = finish_publish(manifest);
+    *published = !result;
 done:
     if (scan->fd >= 0) close(scan->fd);
-    /* If COMMIT was interrupted, closing SQLite rolls it back. Recovery then
-     * inspects whichever transaction survived before republishing the map. */
+    /* Closing the handle in main rolls back a transaction still in progress. */
     free(manifest);
     free(scan);
     return result;
@@ -525,7 +702,7 @@ int main(int argc, char **argv)
     sqlite *db = NULL;
     struct stat st;
     unsigned added = 0, removed = 0, skipped = 0;
-    int lock, result = 1, run_refresh;
+    int lock, result = 1, run_refresh, boot, published = 0, restored = 0;
 #ifdef NX_MUSIC_HOST_TEST
     if (argc != 5) return 2;
     catalog_dir = argv[2];
@@ -535,18 +712,34 @@ int main(int argc, char **argv)
     if (argc != 2) return 2;
 #endif
     run_refresh = !strcmp(argv[1], "refresh");
-    if (!run_refresh && strcmp(argv[1], "recover")) return 2;
-    if (snprintf(map_path, sizeof(map_path), "%s/nexus-music.nxm", catalog_dir) >= (int)sizeof(map_path) ||
-        snprintf(pending_path, sizeof(pending_path), "%s/nexus-music.pending", catalog_dir) >= (int)sizeof(pending_path) ||
-        snprintf(database, sizeof(database), "%s/music.db", catalog_dir) >= (int)sizeof(database) ||
-        snprintf(lock_path, sizeof(lock_path), "%s/nexus-music.lock", catalog_dir) >= (int)sizeof(lock_path)) return 2;
+    boot = !strcmp(argv[1], "boot");
+    if (!run_refresh && !boot && strcmp(argv[1], "recover")) return 2;
+#define CATALOG_PATH(out, leaf) (snprintf(out, sizeof(out), "%s/" leaf, catalog_dir) >= (int)sizeof(out))
+    if (CATALOG_PATH(map_path, "nexus-music.nxm") || CATALOG_PATH(pending_path, "nexus-music.pending") ||
+        CATALOG_PATH(database, "music.db") || CATALOG_PATH(lock_path, "nexus-music.lock") ||
+        CATALOG_PATH(checkpoint, "music.db.nexus-checkpoint") || CATALOG_PATH(catalog_copy, "music.db.nexus-copy") ||
+        CATALOG_PATH(damaged, "music.db.nexus-damaged") || CATALOG_PATH(journal, "music.db-journal") ||
+        CATALOG_PATH(damaged_journal, "music.db.nexus-damaged-journal")) return 2;
+#undef CATALOG_PATH
     lock = open(lock_path, O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0600);
     if (lock < 0) return 1;
-    if (flock(lock, LOCK_EX | LOCK_NB) || lstat(database, &st) || !S_ISREG(st.st_mode)) goto done;
+    if (flock(lock, LOCK_EX | LOCK_NB)) goto done;
+    if (boot) {
+        int health = catalog_child(database, 0);
+        if (health == CATALOG_DAMAGED) {
+            if (restore_checkpoint()) goto done;
+            restored = 1;
+        } else if (health != CATALOG_OK) goto done;
+    }
+    if (lstat(database, &st) || !S_ISREG(st.st_mode)) goto done;
     db = sqlite_open(database, 0600, NULL);
     if (!db) goto done;
     sqlite_busy_timeout(db, 1000);
-    if (recover(db) || (run_refresh && refresh(db, &added, &removed, &skipped))) goto done;
+    if (recover(db, boot)) goto done;
+    if (((boot && !restored) || run_refresh) && save_checkpoint(db)) goto done;
+    if (run_refresh && (refresh(db, &added, &removed, &skipped, &published) ||
+                       (published && save_checkpoint(db)))) goto done;
+    if (restored) fprintf(stderr, "Music catalog restored from checkpoint\n");
     result = 0;
 done:
     if (db) sqlite_close(db);
