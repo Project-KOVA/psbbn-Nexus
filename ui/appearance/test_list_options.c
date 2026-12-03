@@ -37,7 +37,7 @@ static int library_worker_result, library_des_size=8, library_des_fail;
 static const char *expected_library_settings;
 static const char *library_receipt;
 static int library_receipt_offset;
-static int library_refresh_calls;
+static int library_refresh_calls, ps1_refresh_calls, jacket_refresh_calls, ps1_refresh_result;
 static const char *expected_boot_token = "NX122d";
 #ifdef TEST_ASYNC_GAME_SETTINGS
 static int save_fork_result, save_wait_result, save_exit_status, save_forks, save_waits;
@@ -210,12 +210,13 @@ int guest_call(uint32_t entry, void *amx, uintptr_t a1, uintptr_t a2, uintptr_t 
         }
         if (!strcmp(amx,"/opt0/bn/nexus/library/ps1/worker sets pfs:/PP.NEXUS.P000000000000000a"))
             return 0;
-        if(!strcmp(amx,"/opt0/bn/nexus/library/worker refresh && /opt0/bn/nexus/library/ps1/worker refresh && /opt0/bn/nexus/refresh-jackets")) {
+        if(!strcmp(amx,"/opt0/bn/nexus/library/ps1/worker refresh")) {
+            ++ps1_refresh_calls;return ps1_refresh_result;
+        }
+        if(!strcmp(amx,"/opt0/bn/nexus/library/worker refresh")) {
             ++library_refresh_calls;return library_worker_result;
         }
-        if(!strcmp(amx,"/opt0/bn/nexus/library/worker refresh && /opt0/bn/nexus/refresh-jackets")) {
-            ++library_refresh_calls;return library_worker_result;
-        }
+        if(!strcmp(amx,NX_JACKET_WORKER)){++jacket_refresh_calls;return 0;}
         assert(!strncmp(amx,"/opt0/bn/nexus/library/worker launch pfs:/PP.NEXUS.L",48) ||
                !strcmp(amx,"/opt0/bn/nexus/library/ps1/worker launch pfs:/PP.NEXUS.P000000000000000a"));
         if (expected_library_settings) {

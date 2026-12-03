@@ -60,6 +60,36 @@ def status_page(top, label, *, busy=False):
     return result
 
 
+def stock_refresh_page(top):
+    """Both explicit refresh actions use one signed top_list scene."""
+    groups = []
+    for kind, title, parent, item, destination, mode in (
+            ('LIBRARY', 'Refresh Library', 'GROUP-UTILITY', 'NEXUS-REFRESH-LIBRARY', 'game/game', 'correction'),
+            ('MUSIC', 'Refresh Music', 'CHANNEL-MUSIC', 'NEXUS-MUSIC-REFRESH', 'music/music', 'collection')):
+        groups.append(f'''  <MENUGROUP id="NEXUS-{kind}-BUSY" menutype="label" order="left" bgm="disable"
+      mediadetect="false" retgroup="{parent}" retitem="{item}">
+    <TITLE id="NEXUS-{kind}-TITLE" label="{title}"/>
+    <ITEM id="NEXUS-{kind}-RESULT" label="Collection" link="href" linkargs="mode={mode}"
+      href="{URI}{destination}.xml"/>
+  </MENUGROUP>
+'''.encode())
+    if top.count(b'</RESOURCE>') != 1:
+        raise ValueError('Unexpected Top Menu resource')
+    page = top.replace(b'</RESOURCE>', b''.join(groups) + b'</RESOURCE>')
+    scripts = [('progress_window', 'game/progress_window'), ('progress_bar', 'parts/progress_bar'),
+               ('confirm_d', 'parts/confirm_d')]
+    anchor = re.search(rb'(?m)^\s*<SCRIPT id="top_list"[^>]+/>', page)
+    if not anchor:
+        raise ValueError('Missing stock top_list controller')
+    declarations = b''.join(f'\n  <SCRIPT id="{alias}" src="{src}" type="binary/small"/>'.encode()
+                            for alias, src in scripts)
+    page = page[:anchor.end()] + declarations + page[anchor.end():]
+    xml = ET.fromstring(page)
+    for alias, src in scripts:
+        assert [s.get('src') for s in xml.findall(f".//b:SCRIPT[@id='{alias}']", NS)] == [src]
+    return page
+
+
 def files(pages, binaries):
     updated = {name: add_refresh(data) for name, data in pages.items() if COLLECTION in data}
     top = updated[TOP]

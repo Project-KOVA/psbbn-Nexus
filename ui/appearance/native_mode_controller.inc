@@ -335,7 +335,11 @@ int collection_dom_set_data(void *amx, const int *args)
 }
 
 #include "apps_live.inc"
+#if NEXUS_STOCK_REFRESH
+#include "stock_refresh.inc"
+#else
 #include "music_refresh.inc"
+#endif
 
 int collection_xml_load(void *amx, const int *args)
 {
@@ -345,7 +349,11 @@ int collection_xml_load(void *amx, const int *args)
     if (navigator_game_link_selected(amx, args)) return 0;
 #if NEXUS_MUSIC_REFRESH
     int music_result;
+#if NEXUS_STOCK_REFRESH
+    if (stock_refresh_xml(amx, args, &music_result))
+#else
     if (music_refresh_xml(amx, args, &music_result))
+#endif
         return music_result;
 #endif
 #if NEXUS_APPS_PREVIEW
@@ -357,13 +365,19 @@ int collection_xml_load(void *amx, const int *args)
         int offset, *buffer;
         if (begin_scratch(amx, 64, &offset, &buffer)) {
             literal(buffer, "file:/opt0/bn/script/game/game.xml");
-            const char *command = NEXUS_PS1_PREVIEW ?
-                "/opt0/bn/nexus/library/worker refresh && /opt0/bn/nexus/library/ps1/worker refresh && " NX_JACKET_WORKER :
-                NEXUS_LIBRARY_PREVIEW ? "/opt0/bn/nexus/library/worker refresh && " NX_JACKET_WORKER : NX_JACKET_WORKER;
             int pending=vmc_creation_pending();
             if(pending && NEXUS_PS1_PREVIEW)
                 pending=guest_call(0x911ba0,"/opt0/bn/nexus/library/ps1/worker recover-volume",0,0,0)!=0;
-            collection_jacket_refresh_status = pending ? 1 : guest_call(0x911ba0,(void *)command,0,0,0);
+            int status=pending?REFRESH_VOLUME_BUSY:0;
+            if(!pending){
+                if(NEXUS_LIBRARY_PREVIEW && guest_call(0x911ba0,"/opt0/bn/nexus/library/worker refresh",0,0,0))
+                    status|=REFRESH_PS2_FAILED;
+                if(NEXUS_PS1_PREVIEW && guest_call(0x911ba0,"/opt0/bn/nexus/library/ps1/worker refresh",0,0,0))
+                    status|=REFRESH_PS1_FAILED;
+                if(!status && guest_call(0x911ba0,NX_JACKET_WORKER,0,0,0))
+                    status=REFRESH_ART_FAILED;
+            }
+            collection_jacket_refresh_status=status;
             int result = native(XML_LOAD_START, amx, (int[]){16, offset, args[2], args[3], args[4]});
             end_scratch(amx, offset);
             return result;
@@ -1029,6 +1043,27 @@ static int list_selection(void *amx, int selected, int count, unsigned held, uns
 
 #include "list_letter_jump.inc"
 
+static void refresh_notice(void *amx)
+{
+    if(view.refresh_notice){
+        if(collection_ticks()-view.refresh_notice_since>=360)
+            destroy(amx,&view.refresh_notice);
+        return;
+    }
+    const char *message=refresh_error(collection_jacket_refresh_status);
+    int offset,*buffer;
+    if(!message||!begin_scratch(amx,64,&offset,&buffer))return;
+    int parent=native(DISP_2D,amx,(int[]){4,0});
+    view.refresh_notice=label_under(amx,parent,42,64,15);
+    if(view.refresh_notice){
+        literal(buffer,message);
+        text(amx,view.refresh_notice,offset);
+        view.refresh_notice_since=collection_ticks();
+        collection_jacket_refresh_status=0;
+    }
+    end_scratch(amx,offset);
+}
+
 static void collection_frame(void *amx)
 {
     int *data = address(amx, 0);
@@ -1076,6 +1111,7 @@ static void collection_frame(void *amx)
     int count = data[ALBUM_COUNT];
     view.catalog_count = count;
     view.library_page = data[ALBUM_TYPE] == 0;
+    if(view.library_page && (view.refresh_notice||collection_jacket_refresh_status))refresh_notice(amx);
     if (view.library_page && view.album > 0 && count > 0 && !square_album) {
         square_album = view.album;
         square_count = count;
@@ -1382,6 +1418,11 @@ int collection_pad(void *amx, const int *args)
         options_zero_pad(amx, args);
         return result;
     }
+#endif
+#if NEXUS_STOCK_REFRESH
+    stock_refresh_pad(amx, args);
+#elif NEXUS_MUSIC_REFRESH
+    music_complete_page(amx, args);
 #endif
     if (view.launching && native(SCENE, amx, (int[]){4, 0}) == view.owner) {
         int owner = self(amx);

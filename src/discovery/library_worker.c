@@ -17,6 +17,9 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#define NX_REFRESH_WORKER
+#include "nexus_refresh.h"
+#include "nexus_refresh_rows.h"
 
 #ifndef NX_LIBRARY_USB_PREVIEW
 #define NX_LIBRARY_USB_PREVIEW 0
@@ -269,11 +272,12 @@ static int refresh(struct nx_exfat *volume,const struct nx_launch_source *bindin
     unsigned char *encoded=NULL,*previous=NULL;size_t bytes=0,previous_bytes=0;char *error=NULL;sqlite *db=NULL;struct stat st;
     unsigned core_masks[NX_MAX_RECORDS];
     char marker[1024];
+    struct nx_refresh_rows rows={0};
+    unsigned restored=0;
     stage="saved catalog";
     status=load(&saved);
     initial=status==1;
     if(initial) {
-        if(!volume)return 0;
         strcpy(saved.source,binding->source);
         saved.next_id=binding->usb?NX_LIBRARY_USB_ID:1;
     } else if(status)goto end;
@@ -285,10 +289,14 @@ static int refresh(struct nx_exfat *volume,const struct nx_launch_source *bindin
     if(lstat(database,&st)||!S_ISREG(st.st_mode))goto end;
     db=sqlite_open(database,0666,&error);if(!db)goto end;
     sqlite_busy_timeout(db,1000);
+    if(refresh_ui)refresh_before(&rows,db,binding->usb?"Nexus USB preview":"Nexus library v2",nx_library_id);
     stage="offline rows";
     if(!volume) {
-        for(pass=0;pass<saved.count;pass++)saved.records[pass].state=NX_MISSING;
+        /* Hide only the USB display rows. Leave games-usb.nxc and its IDs on
+         * disk so the next refresh on the original volume restores Favorites. */
+        saved.count=0;
         result=nx_library_publish(&saved,binding,query,db,NULL,&published);
+        if(!result&&rows.valid)refresh_event(NX_REFRESH_USB,rows.count,0,0);
         goto end;
     }
 
@@ -302,16 +310,17 @@ static int refresh(struct nx_exfat *volume,const struct nx_launch_source *bindin
         int scan_status;
         stage="explicit source enumeration";
         nx_scan_init(&s.core,&catalog);s.volume=volume;s.saved=pass?NULL:&saved;
-        if(binding->usb) {
-            scan_status=nx_exfat_walk_under(volume,"CD",found,&s);
-            if(!scan_status)scan_status=nx_exfat_walk_under(volume,"DVD",found,&s);
-        } else scan_status=nx_exfat_walk(volume,found,&s);
+        /* An unrelated directory (including a PC's recycle bin) must not
+         * prevent confirmation of deletions in the game folders. */
+        scan_status=nx_exfat_walk_under(volume,"CD",found,&s);
+        if(!scan_status)scan_status=nx_exfat_walk_under(volume,"DVD",found,&s);
         if(scan_status){fprintf(stderr,"Library enumeration status %d after %u records\n",scan_status,catalog.count);goto end;}
         if(pass&&(catalog.count!=first_count||s.core.files!=first_count)) {
             fprintf(stderr,"Library paths changed during refresh; retry once the source is stable.\n");
             goto end;
         }
         first_count=catalog.count;
+        refresh_event(NX_REFRESH_PROGRESS,(binding->usb?35:5)+pass*10,0,0);
         volume->cached_fat_sector=UINT32_MAX;
     }
     /* Commit the identities of removed rows before dropping them from disk.
@@ -320,13 +329,16 @@ static int refresh(struct nx_exfat *volume,const struct nx_launch_source *bindin
     stage="retired catalog identities";
     if(preserve_ids(&catalog,&saved,binding->usb))goto end;
     for(pass=0;pass<catalog.count;pass++) {
+        if(rows.valid && !refresh_present(&rows,catalog.records[pass].id) && binding->usb &&
+           has_id(&saved,catalog.records[pass].id))restored++;
         core_masks[pass]=nx_library_policy_cores(blocked,catalog.records[pass].game_id);
         if(binding->usb)core_masks[pass]&=NX_CORE_NEUTRINO;
         if(catalog.records[pass].state==NX_DISCOVERED&&!core_masks[pass])catalog.records[pass].state=NX_UNRECOGNIZED;
     }
     if(binding->usb&&initial&&!catalog.count) {
         fprintf(stderr,"Nexus USB: no recognized PS2 ISOs in CD/ or DVD/.\n");
-        result=0;
+        result=nx_library_publish(&catalog,binding,query,db,NULL,&published);
+        if(!result&&rows.valid)refresh_event(NX_REFRESH_USB,0,0,0);
         goto end;
     }
     catalog.generation++;
@@ -351,7 +363,12 @@ static int refresh(struct nx_exfat *volume,const struct nx_launch_source *bindin
         goto end;
     }
     if(clear_incomplete())goto end;
-    printf("{\"refreshed\":true,\"generation\":%llu,\"rows\":%u}\n",(unsigned long long)catalog.generation,published);
+    if(refresh_ui) {
+        if(rows.valid) {
+            if(binding->usb)refresh_event(NX_REFRESH_USB,0,restored,0);
+            else refresh_event(NX_REFRESH_PS2,rows.added,rows.count-rows.kept,0);
+        }
+    } else printf("{\"refreshed\":true,\"generation\":%llu,\"rows\":%u}\n",(unsigned long long)catalog.generation,published);
     result=0;
 end:
     if(error)sqlite_freemem(error);
@@ -490,7 +507,8 @@ int main(int argc,char **argv)
     source_path=argv[1];root=argv[2];database=argv[3];argc-=3;argv+=3;
     usb_device=getenv("NEXUS_LIBRARY_USB_FIXTURE");
 #endif
-    if((argc!=2||strcmp(argv[1],"refresh"))&&(argc!=4||strcmp(argv[1],"launch")))return 2;
+    refresh_ui=argc==2&&!strcmp(argv[1],"refresh-ui");
+    if((argc!=2||(!refresh_ui&&strcmp(argv[1],"refresh")))&&(argc!=4||strcmp(argv[1],"launch")))return 2;
     if(!path(lock_path,"lock")||!path(token_path,"launch"))return 2;
     lock=open(lock_path,O_RDWR|O_CREAT|O_NOFOLLOW|O_NONBLOCK,0600);
     stage="library lock";
@@ -499,9 +517,11 @@ int main(int argc,char **argv)
     if(unlink(token_path)&&errno!=ENOENT)goto end;
     stage="runtime capabilities";if(runtime_policy())goto end;
     usb_enabled=NX_LIBRARY_USB_PREVIEW&&usb_device;
+    if(!usb_enabled)refresh_event(NX_REFRESH_USB_DISABLED,0,0,0);
     usb_launch=argc==4&&nx_library_id(argv[2],&selected_id)&&selected_id>=NX_LIBRARY_USB_ID;
     if(!usb_launch) {
         result=operate(source_path,0,argc,argv);
+        if(argc==2)refresh_event(NX_REFRESH_PROGRESS,30,0,0);
         if(result)fprintf(stderr,"Nexus HDD library action stopped at %s; saved rows retained.\n",stage);
     }
     if(usb_enabled&&(usb_launch||argc==2)) {

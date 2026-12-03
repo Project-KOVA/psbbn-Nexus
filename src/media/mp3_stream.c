@@ -5,6 +5,30 @@
 #include <string.h>
 #include <limits.h>
 
+#ifndef NXMP3_FREESTANDING
+int nxmp3_probe_frame(const unsigned char *data, int available, int *reservoir, int *bytes)
+{
+    L3_gr_info_t granules[4];
+    bs_t bits;
+    int frame, back, remaining, i, used = 0;
+    if (available < 4 || !hdr_valid(data) || HDR_GET_LAYER(data) != 1 ||
+        hdr_sample_rate_hz(data) != 44100 || !hdr_bitrate_kbps(data)) return 0;
+    frame = hdr_frame_bytes(data, 0) + hdr_padding(data);
+    if (frame < 40 || frame > available) return 0;
+    bs_init(&bits, data + 4, frame - 4);
+    if (HDR_IS_CRC(data)) get_bits(&bits, 16);
+    back = L3_read_side_info(&bits, granules, data);
+    if (back < 0 || back > *reservoir || bits.pos > bits.limit) return 0;
+    for (i = 0; i < (HDR_IS_MONO(data) ? 2 : 4); ++i)
+        used += granules[i].part_23_length;
+    remaining = back + (bits.limit - bits.pos) / 8 - (used + 7) / 8;
+    if (remaining < 0) return 0;
+    *reservoir = MINIMP3_MIN(remaining, MAX_BITRESERVOIR_BYTES);
+    *bytes = frame;
+    return hdr_frame_samples(data);
+}
+#endif
+
 void nxmp3_reset(nxmp3_stream *s, const nxmp3_io *io, int fd)
 {
     memset(s, 0, sizeof(*s));

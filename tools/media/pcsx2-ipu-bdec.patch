@@ -1,0 +1,27 @@
+--- a/pcsx2/IPU/IPU_MultiISA.cpp
++++ b/pcsx2/IPU/IPU_MultiISA.cpp
+@@ -1287,8 +1287,8 @@
+ 	case 2:
+ 		ipu_cmd.pos[0] = 2;
+ 
+-		// IPU0 isn't ready for data, so let's wait for it to be
+-		if ((!ipu0ch.chcr.STR || ipuRegs.ctrl.OFC || ipu0ch.qwc == 0) && ipu_cmd.pos[0] <= 3)
++		// BDEC output can also be drained by the EE via IPUout without DMA.
++		if (ipuRegs.ctrl.OFC)
+ 		{
+ 			IPUCoreStatus.WaitingOnIPUFrom = true;
+ 			return false;
+--- a/pcsx2/IPU/IPU_Fifo.cpp
++++ b/pcsx2/IPU/IPU_Fifo.cpp
+@@ -158,6 +158,11 @@
+ 	if (ipuRegs.ctrl.OFC == 0) [[unlikely]]
+ 		return;
+ 	ipu_fifo.out.read(out, 1);
++    if (ipuRegs.ctrl.BUSY && ipu_cmd.CMD == SCE_IPU_BDEC && IPUCoreStatus.WaitingOnIPUFrom)
++    {
++        IPUCoreStatus.WaitingOnIPUFrom = false;
++        IPU_INT_PROCESS(BIAS);
++    }
+ 
+ 	// Games should always check the fifo before reading from it -- so if the FIFO has no data
+ 	// its either some glitchy game or a bug in pcsx2.
