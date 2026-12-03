@@ -1,0 +1,19 @@
+{
+  "name": "ps2-netlink",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "replay:netslum": "node tools/replay-netslum.ts",
+    "dev:providers": "wrangler d1 execute netlink-local --config wrangler.providers.jsonc --local --file schema.sql && node tools/dev-providers.mjs",
+    "dev:netslum": "wrangler d1 execute netlink-local --config wrangler.netslum.jsonc --local --file schema.sql && wrangler dev --config wrangler.netslum.jsonc --local --ip 127.0.0.1 --test-scheduled",
+    "dev": "wrangler dev --ip 127.0.0.1",
+    "test": "node --test src/worker.test.ts src/feeds.test.ts"
+  },
+  "devDependencies": {
+    "wrangler": "4.169.0"
+  }
+}

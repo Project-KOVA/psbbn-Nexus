@@ -1,6 +1,3 @@
-/* psbbn-Nexus
- * Copyright (C) 2026 Danny Nunez (dnunezx)
- */
 /* Kept apart from the catalog. The key is the registered Nexus APA title. */
 #include "../../include/nexus_sonic_settings.h"
 #include "../../include/nexus_ps1.h"
@@ -123,12 +120,11 @@ static int settings_default_card(void)
 
 static int settings_default_core(void)
 {
-    if (!NEXUS_OPL_PREVIEW) return SETTINGS_CORE_NEUTRINO;
     unsigned char record[6];
-    if (read_title_state(settings_default_path, record, sizeof(record)) == 5 &&
+    if (NEXUS_OPL_PREVIEW && read_title_state(settings_default_path, record, sizeof(record)) == 5 &&
         record[0] == 'N' && record[1] == 'X' && record[2] == 'D' && record[3] == '1' &&
-        (record[4] == SETTINGS_CORE_NEUTRINO || record[4] == SETTINGS_CORE_OPL)) return record[4];
-    return SETTINGS_CORE_OPL;
+        record[4] == SETTINGS_CORE_OPL) return SETTINGS_CORE_OPL;
+    return SETTINGS_CORE_NEUTRINO;
 }
 
 static int settings_default_logo(void)
@@ -188,9 +184,9 @@ static int settings_save(const char *path, struct game_preferences value)
     return save_title_state(path, record, NEXUS_OPL_PREVIEW ? sizeof(record) : 8);
 }
 
-static int settings_ps1_card_save(const char *path, int choice)
+static int settings_use_shared_ps1_pair(const char *path)
 {
-    unsigned char record[] = {'N', 'X', 'P', 'V', (unsigned char)choice};
+    const unsigned char record[] = {'N', 'X', 'P', 'V', NX_PS1_CARD_SHARED};
     return save_title_state(path, record, sizeof(record));
 }
 

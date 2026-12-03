@@ -1,0 +1,4 @@
+[
+  { "name": "Sample occupied area", "currentPlayerCount": 2 },
+  { "name": "Sample empty area", "currentPlayerCount": 0 }
+]

@@ -1,0 +1,14 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "ps2-netlink-local-providers",
+  "main": "src/providers-worker.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "triggers": { "crons": ["* * * * *"] },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "netlink-local",
+    // Placeholder for Wrangler's local SQLite instance.
+    "database_id": "00000000-0000-4000-8000-000000000001"
+  }]
+}

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT. Local-system publication; never game-volume IO. */
 static int state_path(char out[1024],const char *name)
 { int n=snprintf(out,1024,"%s/%s",state_root,name);return n>0&&n<1024; }
-static int store(const char *name,const void *data,size_t bytes)
+static int store_state(const char *name,const void *data,size_t bytes,int replace)
 {
     char target[1024],temp[1050];size_t at=0;int fd=-1,dir=-1,result=-1,n;
     if(!state_path(target,name))return -1;
@@ -20,13 +20,19 @@ static int store(const char *name,const void *data,size_t bytes)
     }
     if(fsync(fd))goto end;
     if(close(fd)){fd=-1;goto end;}fd=-1;
-    if(rename(temp,target)||fsync(dir))goto end;
+    if(replace ? rename(temp,target) : link(temp,target)){
+        if(!replace&&errno==EEXIST)result=1;
+        goto end;
+    }
+    if((!replace&&unlink(temp))||fsync(dir))goto end;
     result=0;
 end:
     if(fd>=0)close(fd);
     if(result)unlink(temp);
     close(dir);return result;
 }
+static int store(const char *name,const void *data,size_t bytes)
+{ return store_state(name,data,bytes,1); }
 static int read_state(const char *name,unsigned char **out,size_t *bytes,size_t limit)
 {
     char path[1024];struct stat st;int fd,result=-1;size_t at=0;unsigned char *data;
