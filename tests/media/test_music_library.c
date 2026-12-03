@@ -87,6 +87,14 @@ int main(int argc,char **argv){
   snprintf(alias,sizeof(alias),NXMP3_MANAGED_ROOT "%c%08x/track%02u.pcm",refresh?'R':'A',r.album,r.track);
   if(refresh){refresh_pending=1;assert(nxmp3_player_open(alias,0,0)==-1);refresh_pending=0;}
   fd=nxmp3_player_open(alias,0,0);assert(fd>=0);assert(nxmp3_player_open(alias,0,0)==-1);
+  if (refresh) {
+   const unsigned int stock_read = 282240;
+   unsigned char *batch = malloc(stock_read);
+   assert(batch && r.pcm_bytes >= stock_read);
+   assert(nxmp3_player_read(fd, batch, stock_read) == (int)stock_read);
+   assert(!memcmp(batch, pcm, stock_read));
+   free(batch);
+  }
   before=reads;assert(nxmp3_player_seek(fd,0,2)==(int)r.pcm_bytes&&reads==before);assert(nxmp3_player_read(fd,buf,4)==0);
   assert(nxmp3_player_seek(fd,0,0)==0);assert(nxmp3_player_read(fd,buf,sizeof(buf))==(int)sizeof(buf));assert(!memcmp(buf,pcm,sizeof(buf)));
   assert(nxmp3_player_seek(fd,(int)r.pcm_bytes/2,0)==(int)r.pcm_bytes/2);n=nxmp3_player_read(fd,buf,sizeof(buf));assert(n==(int)sizeof(buf)&&!memcmp(buf,pcm+r.pcm_bytes/2,sizeof(buf)));

@@ -73,6 +73,22 @@ def add_navigator_game_options(page):
     return page
 
 
+def add_disc_picker_options(page):
+    for group in (b'optmenu1', b'optmenu2', b'optmenu4'):
+        marker = b'<MENUGROUP id="' + group + b'"'
+        alternate = marker.replace(b'optmenu', b'gptmenu')
+        if alternate in page:
+            continue
+        start = page.index(marker)
+        end = page.index(b'</MENUGROUP>', start)
+        menu = page[start:end]
+        assert b'id="nexus_navigator"' in menu and menu.count(b'<ITEM ') == 4
+        extra = menu.replace(marker, alternate, 1) + b'<ITEM id="nexus_launch_disc" label="Launch Disc" />\n</MENUGROUP>\n'
+        page = page[:start] + extra + page[start:]
+    ET.fromstring(page)
+    return page
+
+
 def add_default_loader_menu(top):
     ns = {'b': 'http://www.scei.co.jp/bn/2002/'}
     root = ET.fromstring(top)

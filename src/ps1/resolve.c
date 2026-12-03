@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT. HDD/exFAT access is read-only throughout. */
 #include "nexus_ps1_library.h"
 #include "psxcore_hash.h"
+#include "psxcore_vcd.h"
+#include "psxcore_cdtoc.h"
 #include <string.h>
 #include <strings.h>
 
@@ -103,7 +105,53 @@ static void disc_digest(const void *p,size_t n,unsigned char out[32])
     NpSha256 sha;
     np_sha256_init(&sha);np_sha256_update(&sha,p,n);np_sha256_final(&sha,out);
 }
-int nx_ps1_resolve_set(struct nx_exfat *v,const struct nx_ps1_request *r)
+static void disc_put(unsigned char *p,uint64_t value,unsigned bytes)
+{
+    while(bytes--){*p++=(unsigned char)value;value>>=8;}
+}
+int nx_ps1_prepare_set(struct nx_exfat *v,const struct nx_ps1_catalog *c,
+                       const struct nx_ps1_group *g,unsigned char raw[1408])
+{
+    unsigned char header[2048];
+    unsigned i;
+    if(!g->count||g->count>4)return -1;
+    memset(raw,0,1408);memcpy(raw,"NPDS\1\0\200\5",8);
+    disc_put(raw+8,g->count,4);
+    for(i=0;i<g->count;++i){
+        const struct nx_ps1_record *member=c->records+g->member[i];
+        struct nx_exfat_file file;NpVcdInfo info;uint32_t last,tracks;
+        unsigned char *entry=raw+64+336*i;
+        if(strlen(member->path)>254||nx_ps1_file_find(v,member->path,&file)||
+           file.length!=member->size||file.modified_token!=member->modified||
+           nx_exfat_read(v,&file,0,header,sizeof(header))||
+           np_vcd_check(header,sizeof(header),file.length,&info)||
+           np_cd_toc_geometry(header,1024,info.sectors,&last,&tracks)||tracks!=info.tracks)return -1;
+        entry[0]='/';strcpy((char *)entry+1,member->path);
+        disc_put(entry+256,file.length,8);disc_digest(header,sizeof(header),entry+264);
+        disc_digest(header,1024,entry+296);disc_put(entry+328,info.sectors,4);disc_put(entry+332,info.tracks,4);
+    }
+    return 0;
+}
+int nx_ps1_bind_set(struct nx_ps1_request *r,unsigned initial,unsigned char raw[1408])
+{
+    struct nx_ps1_arguments args;
+    unsigned char binding[536];
+    if(initial>=disc_le(raw+8,4)||!nx_ps1_arguments_build(r,&args))return -1;
+    disc_put(raw+12,initial,4);
+    memcpy(raw+16,r->volume_id,16);
+    memset(binding,0,sizeof(binding));strcpy((char *)binding,args.cards[0]);
+    strcpy((char *)binding+256,args.cards[1]);binding[512]=1;
+    memcpy(binding+520,r->volume_id,16);disc_digest(binding,sizeof(binding),raw+32);
+    disc_digest(raw,1408,r->set_sha256);
+    return 0;
+}
+int nx_ps1_group_descriptor(struct nx_exfat *v,struct nx_ps1_request *r,
+    const struct nx_ps1_catalog *c,const struct nx_ps1_group *g,unsigned initial,unsigned char raw[1408])
+{
+    if(initial>=g->count||nx_ps1_prepare_set(v,c,g,raw))return -1;
+    return nx_ps1_bind_set(r,initial,raw);
+}
+int nx_ps1_inspect_set(struct nx_exfat *v,const struct nx_ps1_request *r,struct nx_ps1_set_choice *choice)
 {
     unsigned char raw[1408],header[2048],hash[32],binding[536];
     struct nx_exfat_file f;
@@ -117,6 +165,7 @@ int nx_ps1_resolve_set(struct nx_exfat *v,const struct nx_ps1_request *r)
        memcmp(raw+16,r->volume_id,16))return -1;
     count=(unsigned)disc_le(raw+8,4);initial=(unsigned)disc_le(raw+12,4);
     if(count<2||count>4||initial>=count)return -1;
+    for(i=64+336*count;i<sizeof(raw);++i)if(raw[i])return -1;
     memset(binding,0,sizeof(binding));
     strcpy((char *)binding,args.cards[0]);strcpy((char *)binding+256,args.cards[1]);
     binding[512]=1; /* ATA device zero, save volume follows both u32 fields. */
@@ -125,15 +174,33 @@ int nx_ps1_resolve_set(struct nx_exfat *v,const struct nx_ps1_request *r)
     for(i=0;i<count;++i) {
         const unsigned char *entry=raw+64+336*i;
         const char *path=(const char *)entry;
+        NpVcdInfo info;
         if(!memchr(path,0,256)||strncmp(path,"/POPS/",6)||
            (i==initial && strcmp(path+1,r->path)))return -1;
+        for(j=(unsigned)strlen(path)+1;j<256;++j)if(entry[j])return -1;
         for(j=0;j<i;++j)if(!strcasecmp(path,(const char *)(raw+64+336*j)))return -1;
         if(nx_ps1_file_find(v,path+1,&f)||f.length!=disc_le(entry+256,8)||
-           nx_exfat_read(v,&f,0,header,sizeof(header)))return -1;
+           f.length>NX_PS1_IMAGE_MAX||nx_exfat_read(v,&f,0,header,sizeof(header))||
+           np_vcd_check(header,sizeof(header),f.length,&info)||
+           info.sectors!=disc_le(entry+328,4)||info.tracks!=disc_le(entry+332,4))return -1;
         disc_digest(header,sizeof(header),hash);if(memcmp(hash,entry+264,32))return -1;
         disc_digest(header,1024,hash);if(memcmp(hash,entry+296,32))return -1;
+        if(choice) {
+            const char *title=strrchr(path,'/')+1;
+            size_t n=strlen(title);
+            if(n>4&&!strcasecmp(title+n-4,".VCD"))n-=4;
+            if(n>sizeof(choice->member[i])-4)n=sizeof(choice->member[i])-4;
+            choice->member[i][0]='1'+i;choice->member[i][1]='.';
+            choice->member[i][2]=' ';memcpy(choice->member[i]+3,title,n);
+            choice->member[i][3+n]=0;
+        }
     }
+    if(choice){choice->count=count;choice->initial=initial;}
     return 0;
+}
+int nx_ps1_resolve_set(struct nx_exfat *v,const struct nx_ps1_request *r)
+{
+    return nx_ps1_inspect_set(v,r,NULL);
 }
 int nx_ps1_resolve(struct nx_exfat *v,const struct nx_ps1_request *r)
 {

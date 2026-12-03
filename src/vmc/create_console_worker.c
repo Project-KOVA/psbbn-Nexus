@@ -264,7 +264,7 @@ static int finish_published(struct nx_reader *reader, const char *active, int pa
     return 0;
 }
 
-enum card_operation { LEGACY_PS2, LEGACY_PS1, FIXED_PS2_SLOT1, FIXED_PS2_SLOT2, FIXED_PS1, EDIT_SAVE };
+enum card_operation { LEGACY_PS2, LEGACY_PS1, FIXED_PS2_SLOT1, FIXED_PS2_SLOT2, FIXED_PS1, EDIT_SAVE, DISC_SETS, RECOVER_ONLY };
 
 struct save_edit {
     const char *name;
@@ -338,6 +338,7 @@ done:
     return NX_VMC_CREATE_IO;
 }
 
+#ifndef NX_PS1_SET_TRANSACTION
 static int parse_edit(char *const argv[],struct save_edit *edit)
 {
     static const char *const operations[]={"copy","move","delete"};
@@ -351,9 +352,10 @@ static int parse_edit(char *const argv[],struct save_edit *edit)
     edit->name=argv[2];
     return 1;
 }
+#endif
 
 static int run(const char *device, const char *state, const char *template, enum card_operation operation,
-               const struct save_edit *edit)
+               const struct save_edit *edit, int (*publish)(struct nx_exfat *,void *), void *context)
 {
     char active[1024], draft[1024];
     struct nx_reader reader;
@@ -399,9 +401,10 @@ static int run(const char *device, const char *state, const char *template, enum
         result = NX_VMC_CREATE_PENDING;
         goto done;
     }
+    if (operation == RECOVER_ONLY) { result=NX_VMC_CREATED; goto done; }
     nx_vmc_report_step(NXVC_STEP_VOLUME);
     if (!valid_volume(&reader)) goto done;
-    if (!ps1 && operation != EDIT_SAVE) {
+    if (!ps1 && operation != EDIT_SAVE && operation != DISC_SETS) {
         nx_vmc_report_step(NXVC_STEP_TEMPLATE);
         result = NX_VMC_CREATE_SOURCE;
         card = open(template, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
@@ -414,13 +417,14 @@ static int run(const char *device, const char *state, const char *template, enum
     job.file = open(draft, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
     if (job.file < 0 || nx_vmc_journal_init(&job) || f_mount(&volume, "0:", 1) != FR_OK) goto discard;
     source.context = &card; source.bytes = NX_SHARED_VMC_BYTES; source.read = template_read; source.canceled = 0;
-    if (operation == EDIT_SAVE) status = edit_save(edit);
+    if (operation == DISC_SETS) status = publish(&checked_volume,context);
+    else if (operation == EDIT_SAVE) status = edit_save(edit);
     else if (operation == FIXED_PS1) status = nx_vmc_provision_ps1_pair(&volume, scratch);
     else if (ps1) status = nx_vmc_create_ps1_pair(&volume, scratch);
     else status = nx_vmc_create_shared_slot(&volume, &source, scratch, operation == FIXED_PS2_SLOT2);
     if (f_mount(0, "0:", 0) != FR_OK) goto discard;
     if (status != NX_VMC_CREATED) { result = status; goto discard; }
-    job.mode = ps1;
+    job.mode = operation==DISC_SETS?NX_JOURNAL_DISC_SETS:(uint32_t)ps1;
     nx_vmc_report_step(NXVC_STEP_SEAL);
     if (nx_vmc_journal_seal(&job) || link(draft, active)) goto discard;
     result = NX_VMC_CREATE_PENDING;
@@ -437,13 +441,40 @@ done:
     return result;
 }
 
+#ifndef NX_VMC_HOST_FIXTURE
+static int writer_enabled(void)
+{
+    static const char token[] = NXVC_CREATE_TOKEN;
+    int fd=open(NXVC_CREATE_ENABLED,O_RDONLY|O_NOFOLLOW|O_NONBLOCK),n;
+    if(fd<0)return 0;
+    n=read(fd,scratch,sizeof(token));close(fd);
+    return n==sizeof(token)-1&&!memcmp(scratch,token,sizeof(token)-1);
+}
+#endif
+#ifdef NX_PS1_SET_TRANSACTION
+/* The caller holds the PS1 worker lock throughout the scan and publication. */
+int nx_ps1_volume_transaction(const char *device,const char *state,const char *template,
+                             int (*publish)(struct nx_exfat *,void *),void *context)
+{
+    int status;
+#ifndef NX_VMC_HOST_FIXTURE
+    int locks[4];unsigned i;
+    if(!writer_enabled()||!take_internal_locks_except(locks,2))return -1;
+#endif
+    status=run(device,state,template,publish?DISC_SETS:RECOVER_ONLY,0,publish,context);
+#ifndef NX_VMC_HOST_FIXTURE
+    for(i=0;i<4;++i)if(locks[i]>=0)close(locks[i]);
+#endif
+    return status==NX_VMC_CREATED||status==NX_VMC_CREATE_EXISTS?0:-1;
+}
+#else
 static int provision_fixed(const char *device, const char *state, const char *template)
 {
     static const enum card_operation operations[] = {FIXED_PS1, FIXED_PS2_SLOT1, FIXED_PS2_SLOT2};
     unsigned int i;
     int created = 0;
     for (i = 0; i < sizeof(operations) / sizeof(operations[0]); ++i) {
-        int status = run(device, state, template, operations[i], 0);
+        int status = run(device, state, template, operations[i], 0, 0, 0);
         if (status == NX_VMC_CREATED) created = 1;
         else if (status != NX_VMC_CREATE_EXISTS) return status;
     }
@@ -455,32 +486,28 @@ int main(int argc, char **argv)
     struct save_edit edit;
 #ifdef NX_VMC_HOST_FIXTURE
     if (argc == 8 && !strcmp(argv[4], NXVC_EDIT_SAVE_ARG) && parse_edit(argv+5,&edit))
-        return run(argv[1],argv[2],argv[3],EDIT_SAVE,&edit);
+        return run(argv[1],argv[2],argv[3],EDIT_SAVE,&edit,0,0);
     if (argc == 5 && !strcmp(argv[4], NXVC_PROVISION_FIXED_ARG))
         return provision_fixed(argv[1], argv[2], argv[3]);
     if (argc != 4 && (argc != 5 || strcmp(argv[4], NXVP_CREATE_PS1_ARG))) return NX_VMC_CREATE_IO;
-    return run(argv[1], argv[2], argv[3], argc == 5 ? LEGACY_PS1 : LEGACY_PS2, 0);
+    return run(argv[1], argv[2], argv[3], argc == 5 ? LEGACY_PS1 : LEGACY_PS2, 0,0,0);
 #else
-    static const char token[] = NXVC_CREATE_TOKEN;
-    int locks[4], marker, n, result;
+    int locks[4], result;
     unsigned int i;
     int editing=argc==5 && !strcmp(argv[1],NXVC_EDIT_SAVE_ARG) && parse_edit(argv+2,&edit);
     int ps1 = argc == 2 && !strcmp(argv[1], NXVP_CREATE_PS1_ARG);
     int fixed = argc == 2 && !strcmp(argv[1], NXVC_PROVISION_FIXED_ARG);
     if (argc != 1 && !ps1 && !fixed && !editing) return NX_VMC_CREATE_IO;
     nx_vmc_report_step(NXVC_STEP_START);
-    marker = open(NXVC_CREATE_ENABLED, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
-    if (marker < 0) return NX_VMC_CREATE_IO;
-    n = read(marker, scratch, sizeof(token));
-    close(marker);
-    if (n != sizeof(token) - 1 || memcmp(scratch, token, sizeof(token) - 1)) return NX_VMC_CREATE_IO;
+    if(!writer_enabled())return NX_VMC_CREATE_IO;
     (void)nice(10);
     nx_vmc_report_step(NXVC_STEP_LOCKS);
     if (!take_internal_locks(locks)) return NX_VMC_CREATE_IO;
     result = fixed ? provision_fixed(NXV_FIXED_DEVICE, "/opt0/bn/nexus/vmc", NXVP_CREATE_CARD) :
         run(NXV_FIXED_DEVICE, "/opt0/bn/nexus/vmc", NXVP_CREATE_CARD,
-            editing?EDIT_SAVE:ps1?LEGACY_PS1:LEGACY_PS2, editing?&edit:0);
+            editing?EDIT_SAVE:ps1?LEGACY_PS1:LEGACY_PS2, editing?&edit:0,0,0);
     for (i = 0; i < sizeof(locks) / sizeof(locks[0]); ++i) close(locks[i]);
     return result;
 #endif
 }
+#endif

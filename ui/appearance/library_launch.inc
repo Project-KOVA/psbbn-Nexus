@@ -31,7 +31,7 @@ static int library_selected(const char *uri)
     }
     return !uri[i] && nonzero ? platform : 0;
 }
-static const char *library_prepare_launch(const char *uri, int platform)
+static const char *library_prepare_disc_launch(const char *uri, int platform,unsigned disc)
 {
     char path[SETTINGS_PATH_BYTES],token[7],command[192];
     struct game_preferences preferences;
@@ -58,6 +58,10 @@ static const char *library_prepare_launch(const char *uri, int platform)
     {
         const char *p=worker;while(*p)command[n++]=*p++;
         p=uri;while(*p)command[n++]=*p++;
+        if(disc){
+            if(platform!='P'||disc>4)return 0;
+            command[n++]=' ';command[n++]='0'+disc;
+        }
         if(platform=='L'){command[n++]=' ';p=token;while(*p)command[n++]=*p++;}
         command[n]=0;
     }
@@ -72,6 +76,10 @@ static const char *library_prepare_launch(const char *uri, int platform)
         for(n=5;n<(unsigned)count-1;n++)if(!library_launch.token[n])return 0;
     }
     return runtime;
+}
+static const char *library_prepare_launch(const char *uri,int platform)
+{
+    return library_prepare_disc_launch(uri,platform,0);
 }
 
 static int library_launch_path(void *amx,const int *args,int *handled)

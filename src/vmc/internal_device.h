@@ -31,20 +31,25 @@ static int expected_mounts(void)
     return ok;
 }
 
-static int take_internal_locks(int locks[4])
+static int take_internal_locks_except(int locks[4], int held)
 {
     static const char *const paths[] = {NXV_CREATOR_LOCK,NXV_LIBRARY_LOCK,NXV_PS1_LOCK,NXV_APPS_LOCK};
     unsigned int i;
     for (i=0;i<4;++i) {
         struct nx_linux_metadata st;
-        int fd=open(paths[i],O_RDWR|O_CREAT|O_NOFOLLOW|O_NONBLOCK,0600);
+        int fd;
+        if ((int)i==held) { locks[i]=-1; continue; }
+        fd=open(paths[i],O_RDWR|O_CREAT|O_NOFOLLOW|O_NONBLOCK,0600);
         if(fd<0 || nx_linux_fstat64_metadata(fd,&st) || !S_ISREG(st.mode) || flock(fd,LOCK_EX|LOCK_NB)) {
             if(fd>=0) close(fd);
-            while(i) close(locks[--i]);
+            while(i) { --i; if(locks[i]>=0) close(locks[i]); }
             return 0;
         }
         locks[i]=fd;
     }
     return 1;
 }
+#ifndef NX_PS1_SET_TRANSACTION
+static int take_internal_locks(int locks[4]) { return take_internal_locks_except(locks,-1); }
+#endif
 #endif

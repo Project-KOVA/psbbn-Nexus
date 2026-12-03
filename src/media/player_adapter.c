@@ -95,8 +95,10 @@ int nxmp3_player_read(int fd, void *data, unsigned int size)
         nxmp3_original_unlock(&mutex);
         return nxmp3_original_read(fd,data,size);
     }
-    if (size>65536) n=-1;
-    else n=nxmp3_read(&stream,data,size);
+    /* The stock HDD reader requests 282,240 PCM bytes per batch.
+     * The decoder fills the caller's buffer one frame at a time. */
+    if (size > NXMP3_MAX_PCM) n = -1;
+    else n = nxmp3_read(&stream, data, size);
     if (n<0) ++nxmp3_errors;
     ++nxmp3_reads;
     nxmp3_original_unlock(&mutex);

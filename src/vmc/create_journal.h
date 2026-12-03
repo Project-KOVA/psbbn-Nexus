@@ -2,6 +2,7 @@
 #ifndef NEXUS_VMC_CREATE_JOURNAL_H
 #define NEXUS_VMC_CREATE_JOURNAL_H
 #include <stdint.h>
+#define NX_JOURNAL_DISC_SETS 3u
 
 /* The raw device and journal both belong to the caller. The optional staged
  * card occupies free sectors and has been flushed and verified by this job. */

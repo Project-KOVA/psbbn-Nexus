@@ -28,7 +28,7 @@ int main(int argc,char **argv)
     unsigned char sha[32],binding[32],header[2048];
     size_t bytes;
     unsigned i;
-    assert(argc==5);
+    assert(argc>=5 && argc<=7);
     bytes=read_file(argv[1],token,sizeof(token),1);
     assert(bytes && token[bytes-1]==0 && nx_ps1_token_decode(token,&request));
     assert(nx_ps1_arguments_build(&request,&args) && args.argc==17);
@@ -37,7 +37,7 @@ int main(int argc,char **argv)
     assert(!memcmp(sha,request.set_sha256,32));
     strcpy(cards[0],args.cards[0]);strcpy(cards[1],args.cards[1]);
     np_file_disc_save_binding(cards,NP_FILE_BACKEND_ATA,0,request.volume_id,binding);
-    assert(set.count==2 && !np_file_disc_set_check(&set,sizeof(set),args.file+6,request.volume_id,binding));
+    assert(set.count==(unsigned)argc-3 && !np_file_disc_set_check(&set,sizeof(set),args.file+6,request.volume_id,binding));
     for(i=0;i<set.count;++i){
         const NpFileDiscEntry *entry=np_file_disc_entry(&set,i);
         slot[10]=(char)('0'+i);
@@ -48,6 +48,6 @@ int main(int argc,char **argv)
     }
     binding[0]^=1;
     assert(np_file_disc_set_check(&set,sizeof(set),args.file+6,request.volume_id,binding));
-    puts("Worker receipt, descriptor identity, both upstream disc routes and card binding passed.");
+    puts("Worker receipt, descriptor identity, upstream disc routes and card binding passed.");
     return 0;
 }

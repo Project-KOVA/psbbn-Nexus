@@ -137,6 +137,14 @@ static void navigator_request_dashboard_exit(void)
 }
 #endif
 #include "navigator_games.inc"
+static int collection_boot_disc(void *amx,const int *key,unsigned disc)
+{
+    char uri[40];unsigned i=0;
+    if(!settings_managed_record(key,'P'))return 0;
+    while(key[i] && i+1<sizeof(uri)){uri[i]=(char)key[i];++i;}
+    uri[i]=0;
+    return navigator_boot_runtime(amx,library_prepare_disc_launch(uri,'P',disc),'P');
+}
 
 int collection_catalog_query(void *amx, const int *args)
 {
@@ -352,7 +360,10 @@ int collection_xml_load(void *amx, const int *args)
             const char *command = NEXUS_PS1_PREVIEW ?
                 "/opt0/bn/nexus/library/worker refresh && /opt0/bn/nexus/library/ps1/worker refresh && " NX_JACKET_WORKER :
                 NEXUS_LIBRARY_PREVIEW ? "/opt0/bn/nexus/library/worker refresh && " NX_JACKET_WORKER : NX_JACKET_WORKER;
-            collection_jacket_refresh_status = vmc_creation_pending() ? 1 : guest_call(0x911ba0,(void *)command,0,0,0);
+            int pending=vmc_creation_pending();
+            if(pending && NEXUS_PS1_PREVIEW)
+                pending=guest_call(0x911ba0,"/opt0/bn/nexus/library/ps1/worker recover-volume",0,0,0)!=0;
+            collection_jacket_refresh_status = pending ? 1 : guest_call(0x911ba0,(void *)command,0,0,0);
             int result = native(XML_LOAD_START, amx, (int[]){16, offset, args[2], args[3], args[4]});
             end_scratch(amx, offset);
             return result;
@@ -419,6 +430,32 @@ static int navigator_attach(void *amx, const int *args)
     return native(ATTACH_SCRIPT, amx, args);
 }
 
+/* The grouped XML menus retain the four stock Options rows and append Launch Disc. */
+static int grouped_options_attach(void *amx,const int *args)
+{
+    char parameters[256];
+    int offset,*buffer;
+    if (args[0]!=16 || args[2]!=864 || amx!=view.script || !view.library_page ||
+        !view.ordered_options || !library_cells(amx,args[4],parameters,sizeof(parameters)) ||
+        !(options_contains(amx,args[4],"optmenu1") || options_contains(amx,args[4],"optmenu2") ||
+          options_contains(amx,args[4],"optmenu4")) || !begin_scratch(amx,TITLE_CELLS,&offset,&buffer))
+        return native(ATTACH_SCRIPT,amx,args);
+    int result;
+    int same=options.phase==OPT_OEM ? options_identity(offset,buffer) : options_bind(view.catalog_count,offset,buffer);
+    if (same && settings_group_count()) {
+        for (unsigned i=0;parameters[i];++i) {
+            if (parameters[i]=='o' && parameters[i+1]=='p' && parameters[i+2]=='t' &&
+                parameters[i+3]=='m' && parameters[i+4]=='e' && parameters[i+5]=='n' && parameters[i+6]=='u') {
+                parameters[i]='g';
+                break;
+            }
+        }
+        literal(buffer,parameters);
+        result=native(ATTACH_SCRIPT,amx,(int[]){16,args[1],args[2],args[3],offset});
+    } else result=native(ATTACH_SCRIPT,amx,args);
+    end_scratch(amx,offset);
+    return result;
+}
 int collection_attach(void *amx, const int *args)
 {
     if (args[0] == 16 && args[2] == 32 && args[3] == 760 &&
@@ -433,7 +470,7 @@ int collection_attach(void *amx, const int *args)
             category = args[3] == 6876 && entry_file(amx, args[3], "radio_button_v");
         }
     }
-    int result = native(ATTACH_SCRIPT, amx, args);
+    int result = grouped_options_attach(amx,args);
     options_attached(amx, args);
     if ((!category && !focus) || amx == rail.script)
         return result;

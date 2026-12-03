@@ -102,6 +102,44 @@ int nx_ps1_catalog_select(const struct nx_ps1_catalog *c,uint64_t id,uint64_t ge
     }
     return 0;
 }
+/* Keep edition and directory in the grouping key. Only contiguous, unique
+ * numbered members form a set. Titles without an explicit suffix stand alone. */
+static unsigned disc_number(const char *title,size_t *length)
+{
+    size_t n=strlen(title);
+    const char *suffix;
+    if(n<=9)return 0;
+    suffix=title+n-9;
+    if(strncasecmp(suffix," (Disc ",7)&&strncasecmp(suffix," (Disk ",7))return 0;
+    if(suffix[7]<'1'||suffix[7]>'4'||suffix[8]!=')')return 0;
+    *length=n-9;
+    return suffix[7]-'0';
+}
+int nx_ps1_group_find(const struct nx_ps1_catalog *c,unsigned index,struct nx_ps1_group *g)
+{
+    const struct nx_ps1_record *r=c->records+index;
+    unsigned i,mask=0,slot;
+    size_t n,m,dir;
+    const char *slash=strrchr(r->path,'/');
+    memset(g,0,sizeof(*g));
+    if(!slash||r->state!=NX_DISCOVERED||!disc_number(r->title,&n))return 0;
+    dir=slash-r->path+1;
+    for(i=0;i<c->count;++i){
+        const struct nx_ps1_record *other=c->records+i;
+        const char *end=strrchr(other->path,'/');
+        if(other->state!=NX_DISCOVERED||!end||(size_t)(end-other->path+1)!=dir||
+           strncasecmp(other->path,r->path,dir))continue;
+        slot=disc_number(other->title,&m);
+        if(!slot||m!=n||strncasecmp(other->title,r->title,n))continue;
+        if(strlen(other->path)>=NX_PS1_PATH_BYTES)return 0;
+        if(mask&(1u<<(slot-1)))return 0;
+        g->member[slot-1]=i;mask|=1u<<(slot-1);
+        if(slot>g->count)g->count=slot;
+    }
+    if(g->count<2||mask!=(1u<<g->count)-1)return 0;
+    memcpy(g->title,c->records[g->member[0]].title,n);
+    return 1;
+}
 int nx_ps1_uri(uint64_t id,char out[40])
 {
     static const char digits[]="0123456789abcdef",prefix[]="pfs:/PP.NEXUS.P";unsigned i;

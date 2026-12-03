@@ -1,11 +1,13 @@
 /* SPDX-License-Identifier: MIT. Explicit PS1 refresh and selected-file launch.
- * Disk is read-only. Writes target the Nexus system state/SQLite database. */
+ * Only explicit refresh may publish generated sets through the exFAT journal. */
 #define _GNU_SOURCE 1
 #define _LARGEFILE64_SOURCE 1
 #include "nexus_ps1_library.h"
 #include "nexus_layout.h"
 #include "nexus_old_linux.h"
 #include "nexus_ps1_runtime.h"
+#include "nexus_vmc_create_preview.h"
+#include "nexus_vmc_create_console.h"
 #include "sqlite.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -18,6 +20,14 @@
 #include <unistd.h>
 static const char *state_root=NX_PS1_ROOT,*disk_path="/dev/hda",*database="/opt1/database/sqlite/game.db";
 static const char *stage="arguments";
+static int volume_transaction(int (*publish)(struct nx_exfat *,void *),void *catalog)
+{
+#ifdef NX_PS1_HOST_TEST
+    return nx_ps1_volume_transaction(disk_path,state_root,"",publish,catalog);
+#else
+    return nx_ps1_volume_transaction(disk_path,"/opt0/bn/nexus/vmc",NXVP_CREATE_CARD,publish,catalog);
+#endif
+}
 #include "store.inc"
 #include "artwork.inc"
 struct disk { int fd;uint64_t size; };
@@ -77,13 +87,35 @@ static int card_preference(struct nx_ps1_request *request)
         else request->card_mode=data[4];
     }
     free(data);
-    return status<0?-1:0;
+    return status;
+}
+static int per_game_card_found(void *context,const char *path,const struct nx_exfat_file *file)
+{
+    (void)context;(void)path;(void)file;
+    return NX_EX_END;
+}
+/* Initialize the shared default when neither a user choice nor an existing
+ * per-game save or disc assignment binds this title to another card mode. */
+static int shared_card_default(struct nx_exfat *v,struct nx_ps1_request *r)
+{
+    char name[48],path[1024];int status;
+    struct stat st;
+    snprintf(name,sizeof(name),"set-%016llx",(unsigned long long)r->id);
+    if(!state_path(path,name)||!lstat(path,&st)||errno!=ENOENT)return 0;
+    snprintf(name,sizeof(name),"POPS/CARDS/NX_%016llx",(unsigned long long)r->id);
+    if(nx_exfat_walk_under(v,name,per_game_card_found,NULL)!=NX_EX_OK)return 0;
+    snprintf(name,sizeof(name),"card-%016llx",(unsigned long long)r->id);
+    status=store_state(name,"NXPV\1",5,0);
+    if(status==1)return card_preference(r)<0?-1:0;
+    if(status)return -1;
+    r->card_mode=NX_PS1_CARD_SHARED;
+    return 0;
 }
 static int refresh(struct nx_exfat *volume)
 {
     struct nx_ps1_catalog c;struct scan scan;unsigned char marker[16]={0},available[NX_PS1_RECORDS]={0};
     unsigned char *previous=NULL,*encoded=NULL;size_t previous_bytes=0,bytes=0;
-    unsigned pass,i,published,art_count;int initial,status,result=-1,enabled,firmware;char *error=NULL;sqlite *db=NULL;struct stat st;
+    unsigned pass,i,published,art_count;int initial,status,result=-1,enabled,firmware,shared_cards;char *error=NULL;sqlite *db=NULL;struct stat st;
     memset(&c,0,sizeof(c));nx_ps1_marker(volume,marker);stage="saved PS1 catalog";
     status=catalog_load(&c);initial=status==1;
     if(initial){c.next_id=1;c.offset=volume->offset;c.volume_bytes=volume->length;c.serial=volume->serial;}
@@ -103,10 +135,24 @@ static int refresh(struct nx_exfat *volume)
         volume->cached_fat_sector=UINT32_MAX;
     }
     c.generation++;enabled=runtime_enabled();firmware=nx_ps1_firmware(volume)==0;
+    shared_cards=enabled&&firmware&&!nx_ps1_shared_cards(volume);
+    for(i=0;enabled&&i<c.count;++i) {
+        struct nx_ps1_group group;
+        if(nx_ps1_group_find(&c,i,&group)&&group.member[0]==i){
+            stage="publishing PS1 swap files";
+            if(volume_transaction(nx_ps1_publish_sets,&c))goto end;
+            volume->cached_fat_sector=UINT32_MAX;
+            break;
+        }
+    }
     for(i=0;i<c.count;i++) {
         struct nx_ps1_request request;
-        if(enabled&&firmware&&nx_ps1_catalog_select(&c,c.records[i].id,c.generation,&request)&&
-           !card_preference(&request)&&!nx_ps1_cards(volume,&request))available[i]=1;
+        if(enabled&&firmware&&nx_ps1_catalog_select(&c,c.records[i].id,c.generation,&request)){
+            status=card_preference(&request);
+            if(status<0)continue;
+            if(status==1&&shared_cards&&shared_card_default(volume,&request))goto end;
+            available[i]=request.card_mode==NX_PS1_CARD_SHARED?shared_cards:!nx_ps1_cards(volume,&request);
+        }
     }
     stage="PS1 publication";
     if(nx_ps1_catalog_encode(&c,&encoded,&bytes)||lstat(database,&st)||!S_ISREG(st.st_mode))goto end;
@@ -119,6 +165,17 @@ static int refresh(struct nx_exfat *volume)
         /* Keep the marker on failure, even after snapshot restoration. */
         goto end;
     }
+    for(i=0;i<c.count;++i){
+        struct nx_ps1_group group;
+        char name[32];
+        unsigned char count=0,*saved=NULL;size_t size=0;int same;
+        if(nx_ps1_group_find(&c,i,&group)&&i==group.member[0])count=group.count;
+        snprintf(name,sizeof(name),"group-%016llx",(unsigned long long)c.records[i].id);
+        status=read_state(name,&saved,&size,1);
+        same=status==1?!count:status==0&&size==1&&saved[0]==count;
+        free(saved);
+        if(status<0||(!same&&store(name,&count,1)))goto end;
+    }
     if(clear_incomplete())goto end;
     art_count=artwork(volume,&c);
     printf("{\"ps1_refreshed\":true,\"generation\":%llu,\"rows\":%u,\"artwork\":%u}\n",(unsigned long long)c.generation,published,art_count);result=0;
@@ -127,18 +184,37 @@ end:
     if(db)sqlite_close(db);
     free(previous);free(encoded);nx_ps1_catalog_free(&c);return result;
 }
-static int launch(struct nx_exfat *volume,const char *uri)
+static int launch(struct nx_exfat *volume,const char *uri,unsigned disc,int prepare)
 {
     struct nx_ps1_catalog c;struct nx_ps1_request request;uint64_t id;char token[NX_PS1_TOKEN_BYTES],path[1024];struct stat st;int result=-1;
     char assignment[48];unsigned char *digest=NULL;size_t bytes=0;int status;
+    struct nx_ps1_group group;unsigned i;int grouped=0;
     memset(&c,0,sizeof(c));stage="selected PS1 validation";
     if(!state_path(path,"incomplete")||lstat(path,&st)==0||errno!=ENOENT||!runtime_enabled()||
        !nx_ps1_uri_id(uri,&id)||catalog_load(&c)||!nx_ps1_catalog_select(&c,id,c.generation,&request)||
-       card_preference(&request)||nx_ps1_resolve(volume,&request)||nx_ps1_dependencies(volume,&request))goto end;
+       card_preference(&request)<0)goto end;
+    for(i=0;i<c.count;++i)if(c.records[i].id==id)break;
+    if(i<c.count&&nx_ps1_group_find(&c,i,&group)&&i==group.member[0]){
+        unsigned mode=request.card_mode;
+        unsigned slot=disc?disc-1:0;
+        if(slot>=group.count||!nx_ps1_catalog_select(&c,c.records[group.member[slot]].id,c.generation,&request))goto end;
+        request.id=id;request.card_mode=mode;grouped=1;
+    }else if(disc||prepare)goto end;
+    if(nx_ps1_resolve(volume,&request)||nx_ps1_dependencies(volume,&request))goto end;
     snprintf(assignment,sizeof(assignment),"set-%016llx",(unsigned long long)id);
     status=read_state(assignment,&digest,&bytes,sizeof(request.set_sha256));
     if(status<0)goto end;
-    if(status==0) {
+    if(grouped&&(status!=0||disc||prepare)){
+        unsigned char raw[1408];
+        struct nx_ps1_arguments args;
+        stage="automatic PS1 disc set";
+        if(nx_ps1_group_descriptor(volume,&request,&c,&group,disc?disc-1:0,raw)||
+           !nx_ps1_arguments_build(&request,&args))goto end;
+#ifdef NX_PS1_HOST_TEST
+        if(prepare){result=store(strrchr(args.descriptor,'/')+1,raw,sizeof(raw));goto end;}
+#endif
+        if(nx_ps1_resolve_set(volume,&request))goto end;
+    }else if(status==0) {
         stage="assigned PS1 disc set";
         if(bytes!=sizeof(request.set_sha256))goto end;
         memcpy(request.set_sha256,digest,bytes);
@@ -148,6 +224,7 @@ static int launch(struct nx_exfat *volume,const char *uri)
     if(!store("launch",token,strlen(token)+1))result=0;
 end:free(digest);nx_ps1_catalog_free(&c);return result;
 }
+#include "assignment.inc"
 int main(int argc,char **argv)
 {
     struct disk disk;struct nx_reader input;struct nx_hybrid_layout layout;struct nx_exfat volume;
@@ -156,11 +233,37 @@ int main(int argc,char **argv)
     if(argc<5)return 2;
     disk_path=argv[1];state_root=argv[2];database=argv[3];argc-=3;argv+=3;
 #endif
-    if((argc!=2||(strcmp(argv[1],"refresh")&&strcmp(argv[1],"shared-card")))&&(argc!=3||strcmp(argv[1],"launch")))return 2;
+    if(!((argc==2&&(!strcmp(argv[1],"refresh")||!strcmp(argv[1],"shared-card")||!strcmp(argv[1],"recover-volume")))||
+         ((argc==3||argc==4)&&!strcmp(argv[1],"launch"))||(argc==4&&!strcmp(argv[1],"assign"))||
+#ifdef NX_PS1_HOST_TEST
+         (argc==4&&!strcmp(argv[1],"prepare-group"))||
+#endif
+         ((argc==3||argc==4)&&!strcmp(argv[1],"sets"))))return 2;
     if(!state_path(lock_path,"lock")||!state_path(receipt,"launch"))return 2;
+    stage="opening PS1 worker lock";
     lock=open(lock_path,O_RDWR|O_CREAT|O_NOFOLLOW|O_NONBLOCK,0600);
-    if(lock<0||flock(lock,LOCK_EX|LOCK_NB))goto end;
-    if(strcmp(argv[1],"shared-card")&&unlink(receipt)&&errno!=ENOENT)goto end;
+    if(lock<0)goto end;
+    stage="locking PS1 state";
+    if(flock(lock,LOCK_EX|LOCK_NB))goto end;
+    if(!strcmp(argv[1],"recover-volume")){
+        stage="recovering the games volume";
+        result=volume_transaction(NULL,NULL);goto end;
+    }
+    if(!strcmp(argv[1],"refresh")){
+        const char *pending=NXVC_CREATE_JOURNAL;struct stat st;
+#ifdef NX_PS1_HOST_TEST
+        char journal[1024];
+        if(!state_path(journal,"card-create.txn"))goto end;
+        pending=journal;
+#endif
+        stage="checking for interrupted volume writes";
+        if(lstat(pending,&st)==0){if(volume_transaction(NULL,NULL))goto end;}
+        else if(errno!=ENOENT)goto end;
+    }
+    if((!strcmp(argv[1],"launch")||!strcmp(argv[1],"refresh"))&&unlink(receipt)&&errno!=ENOENT)goto end;
+    if(!strcmp(argv[1],"assign")&&!strcmp(argv[3],"single")){
+        result=set_action(NULL,argv[1],argv[2],argv[3]);goto end;
+    }
     stage="read-only HDD";disk.fd=open64(disk_path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK);if(disk.fd<0)goto end;
 #ifdef NX_PS1_HOST_TEST
     {struct stat st;if(fstat(disk.fd,&st)||!S_ISREG(st.st_mode)||st.st_size<0)goto end;disk.size=(uint64_t)st.st_size;}
@@ -172,7 +275,11 @@ int main(int argc,char **argv)
     if(!strcmp(argv[1],"shared-card")) {
         stage="shared PS1 cards";
         result=nx_ps1_shared_cards(&volume);
-    } else result=argc==2?refresh(&volume):launch(&volume,argv[2]);
+    } else if(!strcmp(argv[1],"sets")||!strcmp(argv[1],"assign"))
+        result=set_action(&volume,argv[1],argv[2],argc==4?argv[3]:NULL);
+    else if(argc==2)result=refresh(&volume);
+    else if(argc==3||(argv[3][0]>='1'&&argv[3][0]<='4'&&!argv[3][1]))
+        result=launch(&volume,argv[2],argc==4?argv[3][0]-'0':0,!strcmp(argv[1],"prepare-group"));
 end:
     if(result)fprintf(stderr,"PS1 action stopped at %s; no launch receipt.\n",stage);
     if(disk.fd>=0)close(disk.fd);

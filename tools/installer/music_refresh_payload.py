@@ -13,6 +13,20 @@ STATUS_ARGS = b'menu_id=NEXUS-MUSIC-STATUS;channel_id=BNCH-MUSIC'
 COLLECTION = b'<ITEM id="BNCH-MUSIC-COLLECTION"'
 REFRESH = (b'      <ITEM id="NEXUS-MUSIC-REFRESH" label="Refresh Music" link="href" '
            b'linkargs="' + STATUS_ARGS + b'" href="' + URI.encode() + b'nexus-music-refresh.xml" />\n')
+BOOT_ANCHOR = b'boot_mark dashboard_launch\n'
+
+
+def boot_launcher(launcher):
+    if launcher.count(BOOT_ANCHOR) != 1 or b'music_catalog_ready' in launcher:
+        raise ValueError('Unexpected dashboard launch anchor for Music recovery')
+    recover = (b'if [ -x /opt0/bn/nexus/music-refresh ]; then\n'
+               b'    if /opt0/bn/nexus/music-refresh boot >/tmp/nexus-music-recovery.log 2>&1; then\n'
+               b'        boot_mark music_catalog_ready\n'
+               b'    else\n'
+               b'        boot_mark music_catalog_unavailable\n'
+               b'    fi\n'
+               b'fi\n')
+    return launcher.replace(BOOT_ANCHOR, recover + BOOT_ANCHOR)
 
 
 def add_refresh(page):
