@@ -5,3 +5,10 @@
 - The PS1 library worker uses the shared pair by default for eligible titles on Refresh Library. Game Settings offers Shared PS1 Pair and existing saved card bindings are still read. Native PS1 launch on this branch is currently disabled.
 
 The sequential-read and Music recovery changes have host and image-readback evidence. Console startup timing and playback on the new builds still need verification.
+
+## Refresh updates
+
+- Music import skips redundant decoding work, reuses an unchanged catalog and reports completion automatically.
+- An explicit Refresh Library hides entries for an unplugged USB game drive and restores their saved IDs and Favorites after a refresh with the same drive connected.
+
+The branch passed focused host checks. Console verification of these updates remains open.

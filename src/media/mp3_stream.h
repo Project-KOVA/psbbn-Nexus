@@ -28,6 +28,9 @@ typedef struct {
 } nxmp3_stream;
 
 void nxmp3_reset(nxmp3_stream *s, const nxmp3_io *io, int fd);
+/* Import only. Accept a complete supported frame and account for its Layer III
+ * reservoir. Zero requests the existing decoder for an ambiguous stream. */
+int nxmp3_probe_frame(const unsigned char *data, int available, int *reservoir, int *bytes);
 int nxmp3_read(nxmp3_stream *s, void *data, unsigned int bytes);
 /* Seek restores the nearest complete decoder checkpoint, then discards PCM.
  * EOF size comes from the checked catalog; no full-track decode on SEEK_END. */

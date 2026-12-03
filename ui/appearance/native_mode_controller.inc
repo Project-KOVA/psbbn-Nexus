@@ -1346,6 +1346,9 @@ int collection_pad(void *amx, const int *args)
         return result;
     }
 #endif
+#if NEXUS_MUSIC_REFRESH
+    music_complete_page(amx, args);
+#endif
     if (view.launching && native(SCENE, amx, (int[]){4, 0}) == view.owner) {
         int owner = self(amx);
         if (owner == view.album || owner == view.category)
