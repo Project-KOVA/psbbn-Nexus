@@ -273,7 +273,6 @@ static int refresh(struct nx_exfat *volume,const struct nx_launch_source *bindin
     status=load(&saved);
     initial=status==1;
     if(initial) {
-        if(!volume)return 0;
         strcpy(saved.source,binding->source);
         saved.next_id=binding->usb?NX_LIBRARY_USB_ID:1;
     } else if(status)goto end;
@@ -287,7 +286,9 @@ static int refresh(struct nx_exfat *volume,const struct nx_launch_source *bindin
     sqlite_busy_timeout(db,1000);
     stage="offline rows";
     if(!volume) {
-        for(pass=0;pass<saved.count;pass++)saved.records[pass].state=NX_MISSING;
+        /* Hide only the USB display rows. Leave games-usb.nxc and its IDs on
+         * disk so the next refresh on the original volume restores Favorites. */
+        saved.count=0;
         result=nx_library_publish(&saved,binding,query,db,NULL,&published);
         goto end;
     }
@@ -326,7 +327,7 @@ static int refresh(struct nx_exfat *volume,const struct nx_launch_source *bindin
     }
     if(binding->usb&&initial&&!catalog.count) {
         fprintf(stderr,"Nexus USB: no recognized PS2 ISOs in CD/ or DVD/.\n");
-        result=0;
+        result=nx_library_publish(&catalog,binding,query,db,NULL,&published);
         goto end;
     }
     catalog.generation++;

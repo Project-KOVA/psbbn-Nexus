@@ -37,10 +37,19 @@ static const char *const schema =
     " serial TEXT, bytes INTEGER, modified TEXT, crc TEXT, pcm INTEGER, title TEXT, albumname TEXT,"
     " artist TEXT, active INTEGER, seen INTEGER);";
 
+struct observed_track {
+    char path[768], serial[9], modified[17], crc[9];
+    unsigned bytes;
+    int album, track, pcm;
+    struct nxmp3_tags tags;
+};
+
 struct scan {
     sqlite *db;
     int fd;
-    unsigned count, skipped, changed;
+    unsigned count, skipped, changed, previously_active;
+    int has_schema;
+    struct observed_track tracks[NXMP3_MAX_RECORDS];
     struct nx_exfat volume;
     struct nx_exfat_cursor cursor;
     unsigned position;
@@ -203,18 +212,25 @@ static int catalog_child(const char *source, int copy)
     return CATALOG_ERROR;
 }
 
-static int save_checkpoint(sqlite *db)
+/* The caller holds a SQLite read transaction over the live catalog. */
+static int checkpoint_locked(void)
 {
-    int rc;
-    if (query(db, "BEGIN")) return -1;
-    rc = catalog_child(database, 1);
-    if (query(db, "ROLLBACK") || rc != CATALOG_OK) return -1;
+    if (catalog_child(database, 1) != CATALOG_OK) return -1;
     /* The legacy ext2 fsync does not cover allocation bitmaps. Persist the
      * allocated copy before making it the checkpoint, then sync the rename. */
     sync();
     if (rename(catalog_copy, checkpoint) || sync_dir(catalog_dir)) return -1;
     sync();
     return 0;
+}
+
+static int save_checkpoint(sqlite *db)
+{
+    int rc;
+    if (query(db, "BEGIN")) return -1;
+    rc = checkpoint_locked();
+    if (query(db, "ROLLBACK")) return -1;
+    return rc;
 }
 
 static int preserve_corruption(const char *path, const char *saved, int remove)
@@ -290,8 +306,47 @@ static int decode_length(struct scan *scan)
     return n < 0 ? 0 : total;
 }
 
+/* Count complete, supported frames from sequential HDD reads. The original
+ * decoder resolves resynchronization, free-format frames and trailing tags. */
+static int track_length(struct scan *scan, const unsigned char *prefix)
+{
+    static unsigned char block[65536];
+    unsigned size = (unsigned)scan->cursor.file.length, offset = 0, pos = 0, end = 0;
+    int reservoir = 0, total = 0;
+    if (size >= 10 && !memcmp(prefix, "ID3", 3)) {
+        if ((prefix[6] | prefix[7] | prefix[8] | prefix[9]) & 128) goto fallback;
+        offset = 10u + ((unsigned)prefix[6] << 21) + ((unsigned)prefix[7] << 14) +
+                 ((unsigned)prefix[8] << 7) + prefix[9];
+        if (prefix[3] == 4 && (prefix[5] & 16)) offset += 10;
+        if (offset > size || offset > 16u*1024*1024) goto fallback;
+    }
+    while (pos < end || offset < size) {
+        int bytes, samples;
+        /* At 44.1 kHz a supported non-free-format frame is below 2 KiB. */
+        if (end - pos < 2048 && offset < size) {
+            unsigned read_size;
+            memmove(block, block + pos, end - pos);
+            end -= pos;
+            pos = 0;
+            read_size = sizeof(block) - end;
+            if (read_size > size - offset) read_size = size - offset;
+            if (track_read_at(scan, offset, block + end, read_size)) return 0;
+            end += read_size;
+            offset += read_size;
+        }
+        samples = nxmp3_probe_frame(block + pos, end - pos, &reservoir, &bytes);
+        if (!samples || total > NXMP3_MAX_PCM - 4*samples) goto fallback;
+        pos += bytes;
+        total += 4*samples;
+    }
+    return total;
+fallback:
+    nx_exfat_cursor_init(&scan->cursor, &scan->cursor.file);
+    return decode_length(scan);
+}
+
 struct saved_track {
-    int album, track;
+    int album, track, active;
     char serial[9], modified[17], crc[9];
     unsigned bytes;
 };
@@ -300,7 +355,7 @@ static int saved_track(void *ctx, int count, char **v, char **columns)
 {
     struct saved_track *saved = ctx;
     (void)columns;
-    if (count != 6 || !v[0] || !v[1] || !v[2] || !v[3] || !v[4] || !v[5] ||
+    if (count != 7 || !v[0] || !v[1] || !v[2] || !v[3] || !v[4] || !v[5] || !v[6] ||
         strlen(v[2]) != 8 || strlen(v[3]) != 16 || strlen(v[4]) != 8) return 1;
     saved->album = atoi(v[0]);
     saved->track = atoi(v[1]);
@@ -309,6 +364,7 @@ static int saved_track(void *ctx, int count, char **v, char **columns)
     strcpy(saved->modified, v[3]);
     strcpy(saved->crc, v[4]);
     saved->bytes = (unsigned)strtoul(v[5], NULL, 10);
+    saved->active = atoi(v[6]) == 1;
     return 0;
 }
 
@@ -350,55 +406,76 @@ static int visit(void *ctx, const char *path, const struct nx_exfat_file *file)
 {
     struct scan *scan = ctx;
     struct saved_track saved;
-    struct nxmp3_tags tags;
-    const char *name, *parent;
-    char folder[768], serial[9], modified[17], crc[9];
+    struct observed_track observed;
     unsigned char prefix[4096];
     unsigned bytes;
-    int pcm;
     if (file->directory || !mp3_extension(path)) return NX_EX_OK;
-    if (strlen(path) >= sizeof(folder) || !file->length || file->length > NXMP3_MAX_FILE ||
+    if (strlen(path) >= sizeof(observed.path) || !file->length || file->length > NXMP3_MAX_FILE ||
         file->length != file->valid_length) goto skipped;
     nx_exfat_cursor_init(&scan->cursor, file);
     scan->io_error = 0;
     bytes = file->length < sizeof(prefix) ? (unsigned)file->length : sizeof(prefix);
     if (track_read_at(scan, 0, prefix, bytes)) return scan->io_error;
-    snprintf(serial, sizeof(serial), "%08x", scan->volume.serial);
-    snprintf(modified, sizeof(modified), "%016llx", (unsigned long long)file->modified_token);
-    snprintf(crc, sizeof(crc), "%08x", nxmp3_crc(~0u, prefix, bytes) ^ ~0u);
+    memset(&observed, 0, sizeof(observed));
+    strcpy(observed.path, path);
+    observed.bytes = (unsigned)file->length;
+    snprintf(observed.serial, sizeof(observed.serial), "%08x", scan->volume.serial);
+    snprintf(observed.modified, sizeof(observed.modified), "%016llx", (unsigned long long)file->modified_token);
+    snprintf(observed.crc, sizeof(observed.crc), "%08x", nxmp3_crc(~0u, prefix, bytes) ^ ~0u);
     memset(&saved, 0, sizeof(saved));
-    if (sqlite_exec_printf(scan->db, "SELECT album,track,serial,modified,crc,bytes FROM NexusMusicTrack WHERE path='%q'",
+    if (scan->has_schema && sqlite_exec_printf(scan->db, "SELECT album,track,serial,modified,crc,bytes,coalesce(active,0) FROM NexusMusicTrack WHERE path='%q'",
                            saved_track, &saved, NULL, path)) return NX_EX_BAD;
-    if (saved.album && file->length == saved.bytes && !strcmp(saved.serial, serial) &&
-        !strcmp(saved.modified, modified) && !strcmp(saved.crc, crc)) {
-        if (sqlite_exec_printf(scan->db, "UPDATE NexusMusicTrack SET seen=1 WHERE path='%q'", NULL, NULL, NULL, path))
-            return NX_EX_BAD;
-    } else {
-        pcm = decode_length(scan);
+    observed.album = saved.album;
+    observed.track = saved.track;
+    if (!saved.album || file->length != saved.bytes || strcmp(saved.serial, observed.serial) ||
+        strcmp(saved.modified, observed.modified) || strcmp(saved.crc, observed.crc)) {
+        observed.pcm = track_length(scan, prefix);
         if (scan->io_error) return scan->io_error;
-        if (!pcm) goto skipped;
+        if (!observed.pcm) goto skipped;
         nx_exfat_cursor_init(&scan->cursor, file);
-        if (nxmp3_read_tags(scan, track_read_at, (unsigned)file->length, &tags)) return scan->io_error;
+        if (nxmp3_read_tags(scan, track_read_at, observed.bytes, &observed.tags)) {
+            if (scan->io_error) return scan->io_error;
+            goto skipped;
+        }
+        ++scan->changed;
+    }
+    if (scan->count == NXMP3_MAX_RECORDS) return NX_EX_LIMIT;
+    scan->tracks[scan->count++] = observed;
+    if (saved.active) ++scan->previously_active;
+    return NX_EX_OK;
+skipped:
+    ++scan->skipped;
+    return NX_EX_OK;
+}
+
+static int apply_tracks(struct scan *scan)
+{
+    unsigned i;
+    if (query(scan->db, "UPDATE NexusMusicTrack SET seen=0 WHERE seen<>0")) return -1;
+    for (i = 0; i < scan->count; ++i) {
+        struct observed_track *row = &scan->tracks[i];
+        const char *path = row->path, *name, *parent;
+        char folder[sizeof(row->path)];
+        if (!row->pcm) {
+            if (sqlite_exec_printf(scan->db, "UPDATE NexusMusicTrack SET seen=1 WHERE path='%q'", NULL, NULL, NULL, path)) return -1;
+            continue;
+        }
         name = strrchr(path, '/') + 1;
         memcpy(folder, path, (size_t)(name - path - 1));
         folder[name - path - 1] = 0;
         parent = strrchr(folder, '/');
         parent = parent ? parent + 1 : folder;
-        if (!tags.title[0]) fallback_text(tags.title, name, strlen(name) - 4);
-        if (!tags.album[0]) fallback_text(tags.album, parent, strlen(parent));
-        if (!tags.artist[0]) strcpy(tags.artist, "Unknown Artist");
-        if (!saved.album && find_slot(scan->db, folder, &saved.album, &saved.track)) return NX_EX_LIMIT;
+        if (!row->tags.title[0]) fallback_text(row->tags.title, name, strlen(name) - 4);
+        if (!row->tags.album[0]) fallback_text(row->tags.album, parent, strlen(parent));
+        if (!row->tags.artist[0]) strcpy(row->tags.artist, "Unknown Artist");
+        if (!row->album && find_slot(scan->db, folder, &row->album, &row->track)) return -1;
         if (sqlite_exec_printf(scan->db,
                 "INSERT OR REPLACE INTO NexusMusicTrack VALUES('%q','%q',%d,%d,'%s',%d,'%s','%s',%d,'%q','%q','%q',"
                 "(SELECT active FROM NexusMusicTrack WHERE path='%q'),1)", NULL, NULL, NULL,
-                path, folder, saved.album, saved.track, serial, (int)file->length, modified, crc,
-                pcm, tags.title, tags.album, tags.artist, path)) return NX_EX_BAD;
-        ++scan->changed;
+                path, folder, row->album, row->track, row->serial, (int)row->bytes, row->modified, row->crc,
+                row->pcm, row->tags.title, row->tags.album, row->tags.artist, path)) return -1;
     }
-    return ++scan->count > NXMP3_MAX_RECORDS ? NX_EX_LIMIT : NX_EX_OK;
-skipped:
-    ++scan->skipped;
-    return NX_EX_OK;
+    return 0;
 }
 
 static void put32(unsigned char *p, uint32_t v)
@@ -635,29 +712,27 @@ static int refresh(sqlite *db, unsigned *added, unsigned *removed, unsigned *ski
     struct scan *scan = calloc(1, sizeof(*scan));
     struct manifest *manifest = NULL;
     struct stat map_stat;
-    int has_schema = 0, incoming = 0, outgoing = 0, result = -1;
+    int active = 0, result = -1;
     if (!scan) return -1;
     scan->db = db;
     scan->fd = -1;
-    if (open_volume(scan) ||
+    if (open_volume(scan) || query(db, "BEGIN") ||
         sqlite_exec(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='NexusMusicTrack'",
-                    number, &has_schema, NULL) || (!has_schema && query(db, schema)) ||
-        query(db, "BEGIN; UPDATE NexusMusicTrack SET seen=0 WHERE seen<>0;") ||
-        nx_exfat_walk_under(&scan->volume, "Music", visit, scan) ||
-        sqlite_exec(db, "SELECT count(*) FROM NexusMusicTrack WHERE seen=1 AND coalesce(active,0)=0",
-                    number, &incoming, NULL) ||
-        sqlite_exec(db, "SELECT count(*) FROM NexusMusicTrack WHERE seen=0 AND active=1", number, &outgoing, NULL))
+                    number, &scan->has_schema, NULL) ||
+        (scan->has_schema && sqlite_exec(db, "SELECT count(*) FROM NexusMusicTrack WHERE active=1", number, &active, NULL)) ||
+        nx_exfat_walk_under(&scan->volume, "Music", visit, scan) || scan->previously_active > (unsigned)active)
         goto done;
-    *added = (unsigned)incoming;
-    *removed = (unsigned)outgoing;
+    *added = scan->count - scan->previously_active;
+    *removed = (unsigned)active - scan->previously_active;
     *skipped = scan->skipped;
-    if (has_schema && !incoming && !outgoing && !scan->changed &&
+    if (scan->has_schema && !*added && !*removed && !scan->changed &&
         !lstat(map_path, &map_stat) && S_ISREG(map_stat.st_mode) &&
         map_stat.st_size == (off_t)(24 + scan->count * NXMP3_MAP_RECORD)) {
         result = 0;
         goto done;
     }
-    if (query(db, "UPDATE NexusMusicTrack SET active=seen WHERE active IS NULL OR active<>seen") ||
+    if (checkpoint_locked() || (!scan->has_schema && query(db, schema)) || apply_tracks(scan) ||
+        query(db, "UPDATE NexusMusicTrack SET active=seen WHERE active IS NULL OR active<>seen") ||
         (scan->count && (directory(music_dir) || sqlite_exec(db,
             "SELECT DISTINCT album FROM NexusMusicTrack WHERE active=1", prepare_album, NULL, NULL))) ||
         sqlite_create_function(db, "nx_album", 1, sql_album, NULL) ||
@@ -735,7 +810,7 @@ int main(int argc, char **argv)
     if (!db) goto done;
     sqlite_busy_timeout(db, 1000);
     if (recover(db, boot)) goto done;
-    if (((boot && !restored) || run_refresh) && save_checkpoint(db)) goto done;
+    if (boot && !restored && save_checkpoint(db)) goto done;
     if (run_refresh && (refresh(db, &added, &removed, &skipped, &published) ||
                        (published && save_checkpoint(db)))) goto done;
     if (restored) fprintf(stderr, "Music catalog restored from checkpoint\n");

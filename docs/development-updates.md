@@ -6,3 +6,8 @@
 - The NetLink development sources include the native game catalog, edition guides, artwork references, Favorites and the latest reported activity. The prototype includes a local provider worker and local preview helpers.
 
 The Sony adapter RC7 download predates this source export. Development images use separately pinned system and runtime inputs.
+
+## Refresh updates
+
+- Music import skips redundant decoding work, reuses the saved catalog when files are unchanged and reports completion automatically. The Sony profile's Music refresh worked on the official adapter.
+- An explicit Refresh Library hides entries for an unplugged USB game drive and restores their saved IDs and Favorites after a refresh with the same drive connected. The USB checks ran on host fixtures.

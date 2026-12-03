@@ -327,6 +327,13 @@ int collection_dom_set_data(void *amx, const int *args)
 }
 
 #include "apps_live.inc"
+#if NEXUS_MUSIC_REFRESH
+static int vmc_creation_pending(void)
+{
+    return collection_settings_syscall(4033, (uintptr_t)"/opt0/bn/nexus/vmc/card-create.txn", 0, 0) == 0;
+}
+#endif
+#include "music_refresh.inc"
 
 int collection_xml_load(void *amx, const int *args)
 {
@@ -334,6 +341,10 @@ int collection_xml_load(void *amx, const int *args)
     if (shutdown_state.phase >= SHUTDOWN_DRAIN) return 0;
 #endif
     if (navigator_game_link_selected(amx, args)) return 0;
+#if NEXUS_MUSIC_REFRESH
+    int music_result;
+    if (music_refresh_xml(amx, args, &music_result)) return music_result;
+#endif
 #if NEXUS_APPS_PREVIEW
     int apps_result;
     if (apps_load_xml(amx, args, &apps_result))
@@ -1339,6 +1350,9 @@ int collection_pad(void *amx, const int *args)
         options_zero_pad(amx, args);
         return result;
     }
+#endif
+#if NEXUS_MUSIC_REFRESH
+    music_complete_page(amx, args);
 #endif
     if (view.launching && native(SCENE, amx, (int[]){4, 0}) == view.owner) {
         int owner = self(amx);
