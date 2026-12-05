@@ -1,6 +1,62 @@
 [
   {
     "profile": "third-party-hdd",
+    "release": "RC7 third-party HDD/SATA",
+    "systemSha256": "af3ec6168f31eb3b7338dc8743a34a9895cb9813a1966f8c00374fa60a5a9fe1",
+    "legacyDashboards": ["0692752d270cab860509f936c1873bbb69029bca7db1c6283272a6c48fbae565"],
+    "guarded": {
+      "/etc/rc.d/rc.bn": ["c4d9a4ed7315c04fcceb3bb0fa8408538e85cf78413eb38c96827fb6153dd729"],
+      "/home/bn/.xsession": ["7dd7f8cc69226e07bd1c7076887d5f7b542a258b79b8541f5a712d2062732955"]
+    },
+    "nativeRuntimes": {
+      "PP.NEXUS.RUNTIME": ["aefbae482a6d70a7cd78911dc8c1345074101723484bc0022a6a2582955b28aa"],
+      "PP.NEXUS.PSX": [null]
+    }
+  },
+  {
+    "profile": "sony-hdd",
+    "release": "RC7 official Sony",
+    "systemSha256": "1a4ea30cd984e4b956780ab235a2aa0a5497c23592e0244412ca66c9de6e7178",
+    "legacyDashboards": ["0692752d270cab860509f936c1873bbb69029bca7db1c6283272a6c48fbae565"],
+    "guarded": {
+      "/etc/rc.d/rc.bn": ["c4d9a4ed7315c04fcceb3bb0fa8408538e85cf78413eb38c96827fb6153dd729"],
+      "/home/bn/.xsession": ["7dd7f8cc69226e07bd1c7076887d5f7b542a258b79b8541f5a712d2062732955"]
+    },
+    "nativeRuntimes": {
+      "PP.NEXUS.RUNTIME": ["c2b1c8cfc72324ccc6cdec87402b76e4218cbed68bd5f2726f2176ea933195a8"],
+      "PP.NEXUS.PSX": [null]
+    }
+  },
+  {
+    "profile": "third-party-hdd",
+    "release": "RC8 third-party HDD/SATA",
+    "systemSha256": "3be90a8423b18ed8493059d9082d0a059bd659628ba192b0cfe08f576f5d8602",
+    "legacyDashboards": [],
+    "guarded": {
+      "/etc/rc.d/rc.bn": ["04dff7c70edcf504aa6d41be60673f74acc7681594ab3598c42518a9248a9add"],
+      "/home/bn/.xsession": ["2734b8dd890798a318f864bd3da22aafeda53d0f4b34f18266cd1caf14227ee7"]
+    },
+    "nativeRuntimes": {
+      "PP.NEXUS.RUNTIME": ["aefbae482a6d70a7cd78911dc8c1345074101723484bc0022a6a2582955b28aa"],
+      "PP.NEXUS.PSX": ["d43e4682ed6cc4005743b161bad5543f5351980da46900c8e2b7fe36d487ec5c"]
+    }
+  },
+  {
+    "profile": "sony-hdd",
+    "release": "RC8 official Sony",
+    "systemSha256": "db5b83de03f397e4d48d2620b9b6cc4d3dd09d7894ecc4509ad040ccfd8a587e",
+    "legacyDashboards": [],
+    "guarded": {
+      "/etc/rc.d/rc.bn": ["04dff7c70edcf504aa6d41be60673f74acc7681594ab3598c42518a9248a9add"],
+      "/home/bn/.xsession": ["2734b8dd890798a318f864bd3da22aafeda53d0f4b34f18266cd1caf14227ee7"]
+    },
+    "nativeRuntimes": {
+      "PP.NEXUS.RUNTIME": ["c2b1c8cfc72324ccc6cdec87402b76e4218cbed68bd5f2726f2176ea933195a8"],
+      "PP.NEXUS.PSX": ["54f4432fc366217e4f1b93245a37087559a7e96cfd57344b825da9ece0467108"]
+    }
+  },
+  {
+    "profile": "third-party-hdd",
     "release": "Third-party v21 and stock refresh",
     "legacyDashboards": [
       "1751812694a9ed6db2aee2ec9af28ff33f66ea0bd1620eb9fc769797201c6560",
