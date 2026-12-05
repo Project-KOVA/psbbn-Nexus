@@ -51,9 +51,10 @@ def build(main, catalogs_only=False, music_recovery=False):
     run('jackets', '/nexus/tools/discovery/guest_container.py', env=['NEXUS_DISCOVERY_VERSION=jackets-v01'])
     ps1 = work / 'ps1'
     ps1.mkdir(exist_ok=True)
-    shutil.copytree(shared / 'ps1-library-v01/worker/sqlite2', ps1 / 'sqlite2', dirs_exist_ok=True)
+    candidate = shared / 'ps1-auto-sets-v06/runtime'
+    shutil.copytree(candidate / 'worker/sqlite2', ps1 / 'sqlite2', dirs_exist_ok=True)
     run('ps1', '/nexus/tools/ps1/build_library_worker.py', ['--container'],
-        overlay=[(shared / 'ps1-library-v01', '/candidate', True), (ps1, '/candidate/worker', False)])
+        overlay=[(candidate, '/candidate', True), (ps1, '/candidate/worker', False)])
     if catalogs_only:
         return
     output = work / 'library'

@@ -137,6 +137,14 @@ static void navigator_request_dashboard_exit(void)
 }
 #endif
 #include "navigator_games.inc"
+static int collection_boot_disc(void *amx,const int *key,unsigned disc)
+{
+    char uri[40];unsigned i=0;
+    if(!settings_managed_record(key,'P'))return 0;
+    while(key[i] && i+1<sizeof(uri)){uri[i]=(char)key[i];++i;}
+    uri[i]=0;
+    return navigator_boot_runtime(amx,library_prepare_disc_launch(uri,'P',disc),'P');
+}
 
 int collection_catalog_query(void *amx, const int *args)
 {
@@ -227,6 +235,11 @@ static void loader_default_dom(void *amx, const int *args)
             label = "Physical Memory Card *";
         else if (entry_file(amx, args[3], "Shared 64 MB") && settings_default_card() == CARD_SHARED)
             label = "Shared 64 MB *";
+        else if (NEXUS_PS1_PREVIEW && entry_file(amx, args[3], "PS1 Virtual Memory Card"))
+            label = settings_ps1_default_card() == NX_PS1_USE_VIRTUAL ? "Virtual Memory Card *" : "Virtual Memory Card";
+        else if (NEXUS_PS1_PREVIEW && entry_file(amx, args[3], "PS1 Physical Memory Card"))
+            label = !settings_ps1_physical_available() ? "Physical Card (Unavailable)" :
+                settings_ps1_default_card() == NX_PS1_USE_PHYSICAL ? "Physical Memory Card *" : "Physical Memory Card";
         else if (entry_file(amx, args[3], "PS2 Logo On"))
             label = settings_default_logo() == SETTINGS_LOGO_ON ? "On *" : "On";
         else if (entry_file(amx, args[3], "PS2 Logo Off"))
@@ -249,6 +262,11 @@ static void loader_default_dom(void *amx, const int *args)
         if (NEXUS_LOGO_EFFECTS && logo_apply_item(amx, caller-132) < 0) label = "disable";
         if (entry_file(amx, caller-132, "NEXUS-CARD-PHYSICAL") && !settings_save_default_card(CARD_PHYSICAL)) label = "disable";
         if (entry_file(amx, caller-132, "NEXUS-CARD-SHARED") && !settings_save_default_card(CARD_SHARED)) label = "disable";
+        if (NEXUS_PS1_PREVIEW && entry_file(amx, caller-132, "NEXUS-PS1-CARD-VIRTUAL") &&
+            !settings_save_ps1_choice(settings_ps1_default_path, NX_PS1_USE_VIRTUAL)) label = "disable";
+        if (NEXUS_PS1_PREVIEW && entry_file(amx, caller-132, "NEXUS-PS1-CARD-PHYSICAL") &&
+            (!settings_ps1_physical_available() ||
+             !settings_save_ps1_choice(settings_ps1_default_path, NX_PS1_USE_PHYSICAL))) label = "disable";
         if (entry_file(amx, caller-132, "NEXUS-PS2LOGO-ON") && !settings_save_default_logo(SETTINGS_LOGO_ON)) label = "disable";
         if (entry_file(amx, caller-132, "NEXUS-PS2LOGO-OFF") && !settings_save_default_logo(SETTINGS_LOGO_OFF)) label = "disable";
     }
@@ -260,10 +278,13 @@ static void loader_default_dom(void *amx, const int *args)
     }
 }
 
+#include "movie_info_size.inc"
+
 int collection_dom_data(void *amx, const int *args)
 {
     int result = native(DOM_GET_DATA, amx, args);
     if (!result) return result;
+    movie_info_size(amx,args);
     loader_default_dom(amx, args);
     if (args[0] != 16 || args[4] < 6 || !find_script(amx, 2788, 89048) || !rail_scene(amx)) return result;
     if (settings_stock_dom(amx, args)) return result;
@@ -297,37 +318,20 @@ int collection_dom_data(void *amx, const int *args)
     return result;
 }
 
+#include "top_menu_return.inc"
+
 int collection_dom_set_data(void *amx, const int *args)
 {
-    unsigned pc = next_instruction(amx);
-    if (args[0] == 12 && ((pc == 0x23f0 && args[2] == 304) ||
-                         (pc == 0x2420 && args[2] == 316)) && find_script(amx, 2644, 64976)) {
-        const unsigned char *context = amx;
-        unsigned frame = word(context + AMX_FRAME*4), top = word(context + AMX_STACK_TOP*4);
-        if (!(frame & 3) && frame >= word(context + AMX_STACK*4) && frame <= top && top-frame >= 24) {
-            int *call = address(amx, frame);
-            if (call && call[1] == 0xde6c) {
-                static const char *const returns[][2] = {
-                    {"NEXUS-LOGO-PICKER", "NEXUS-CUSTOMIZE"},
-                    {"NEXUS-DEFAULT-LOADER", "GROUP-UTILITY"},
-                    {"NEXUS-CARD-DEFAULT", "NEXUS-DEFAULT-LOADER"},
-                    {"NEXUS-APP-STATUS-OPL", "NEXUS-CHANNEL-APPS"},
-                    {"NEXUS-APP-STATUS-WLE", "NEXUS-CHANNEL-APPS"},
-                    {"NEXUS-APP-STATUS-SMS", "NEXUS-CHANNEL-APPS"},
-                };
-                /* These links go up one level. The signed forward-link helper
-                 * would give the parent a Back link to its own child. */
-                for (unsigned i = 0; i < sizeof(returns)/sizeof(returns[0]); ++i)
-                    if (entry_file(amx, call[4], returns[i][0]) && entry_file(amx, call[3], returns[i][1]))
-                        return 0;
-            }
-        }
-    }
+    if (protected_menu_return(amx,args)) return 0;
     return native(DOM_SET_DATA, amx, args);
 }
 
 #include "apps_live.inc"
+#if NEXUS_STOCK_REFRESH
+#include "stock_refresh.inc"
+#else
 #include "music_refresh.inc"
+#endif
 
 int collection_xml_load(void *amx, const int *args)
 {
@@ -337,7 +341,11 @@ int collection_xml_load(void *amx, const int *args)
     if (navigator_game_link_selected(amx, args)) return 0;
 #if NEXUS_MUSIC_REFRESH
     int music_result;
+#if NEXUS_STOCK_REFRESH
+    if (stock_refresh_xml(amx, args, &music_result))
+#else
     if (music_refresh_xml(amx, args, &music_result))
+#endif
         return music_result;
 #endif
 #if NEXUS_APPS_PREVIEW
@@ -419,6 +427,32 @@ static int navigator_attach(void *amx, const int *args)
     return native(ATTACH_SCRIPT, amx, args);
 }
 
+/* The grouped XML menus retain the four stock Options rows and append Launch Disc. */
+static int grouped_options_attach(void *amx,const int *args)
+{
+    char parameters[256];
+    int offset,*buffer;
+    if (args[0]!=16 || args[2]!=864 || amx!=view.script || !view.library_page ||
+        !view.ordered_options || !library_cells(amx,args[4],parameters,sizeof(parameters)) ||
+        !(options_contains(amx,args[4],"optmenu1") || options_contains(amx,args[4],"optmenu2") ||
+          options_contains(amx,args[4],"optmenu4")) || !begin_scratch(amx,TITLE_CELLS,&offset,&buffer))
+        return native(ATTACH_SCRIPT,amx,args);
+    int result;
+    int same=options.phase==OPT_OEM ? options_identity(offset,buffer) : options_bind(view.catalog_count,offset,buffer);
+    if (same && settings_group_count()) {
+        for (unsigned i=0;parameters[i];++i) {
+            if (parameters[i]=='o' && parameters[i+1]=='p' && parameters[i+2]=='t' &&
+                parameters[i+3]=='m' && parameters[i+4]=='e' && parameters[i+5]=='n' && parameters[i+6]=='u') {
+                parameters[i]='g';
+                break;
+            }
+        }
+        literal(buffer,parameters);
+        result=native(ATTACH_SCRIPT,amx,(int[]){16,args[1],args[2],args[3],offset});
+    } else result=native(ATTACH_SCRIPT,amx,args);
+    end_scratch(amx,offset);
+    return result;
+}
 int collection_attach(void *amx, const int *args)
 {
     if (args[0] == 16 && args[2] == 32 && args[3] == 760 &&
@@ -433,7 +467,7 @@ int collection_attach(void *amx, const int *args)
             category = args[3] == 6876 && entry_file(amx, args[3], "radio_button_v");
         }
     }
-    int result = native(ATTACH_SCRIPT, amx, args);
+    int result = grouped_options_attach(amx,args);
     options_attached(amx, args);
     if ((!category && !focus) || amx == rail.script)
         return result;
@@ -992,6 +1026,27 @@ static int list_selection(void *amx, int selected, int count, unsigned held, uns
 
 #include "list_letter_jump.inc"
 
+static void refresh_notice(void *amx)
+{
+    if(view.refresh_notice){
+        if(collection_ticks()-view.refresh_notice_since>=360)
+            destroy(amx,&view.refresh_notice);
+        return;
+    }
+    const char *message=refresh_error(collection_jacket_refresh_status);
+    int offset,*buffer;
+    if(!message||!begin_scratch(amx,64,&offset,&buffer))return;
+    int parent=native(DISP_2D,amx,(int[]){4,0});
+    view.refresh_notice=label_under(amx,parent,42,64,15);
+    if(view.refresh_notice){
+        literal(buffer,message);
+        text(amx,view.refresh_notice,offset);
+        view.refresh_notice_since=collection_ticks();
+        collection_jacket_refresh_status=0;
+    }
+    end_scratch(amx,offset);
+}
+
 static void collection_frame(void *amx)
 {
     int *data = address(amx, 0);
@@ -1039,6 +1094,7 @@ static void collection_frame(void *amx)
     int count = data[ALBUM_COUNT];
     view.catalog_count = count;
     view.library_page = data[ALBUM_TYPE] == 0;
+    if(view.library_page && (view.refresh_notice||collection_jacket_refresh_status))refresh_notice(amx);
     if (view.library_page && view.album > 0 && count > 0 && !square_album) {
         square_album = view.album;
         square_count = count;
@@ -1346,7 +1402,9 @@ int collection_pad(void *amx, const int *args)
         return result;
     }
 #endif
-#if NEXUS_MUSIC_REFRESH
+#if NEXUS_STOCK_REFRESH
+    stock_refresh_pad(amx, args);
+#elif NEXUS_MUSIC_REFRESH
     music_complete_page(amx, args);
 #endif
     if (view.launching && native(SCENE, amx, (int[]){4, 0}) == view.owner) {

@@ -708,6 +708,8 @@ static int open_volume(struct scan *scan)
            nx_exfat_open(&scan->volume, &reader, layout.exfat_offset, layout.exfat_length) || !scan->volume.serial;
 }
 
+#define NX_REFRESH_WORKER
+#include "nexus_refresh.h"
 static int refresh(sqlite *db, unsigned *added, unsigned *removed, unsigned *skipped, int *published)
 {
     struct scan *scan = calloc(1, sizeof(*scan));
@@ -717,6 +719,7 @@ static int refresh(sqlite *db, unsigned *added, unsigned *removed, unsigned *ski
     if (!scan) return -1;
     scan->db = db;
     scan->fd = -1;
+    refresh_event(NX_REFRESH_PROGRESS,15,0,0);
     if (open_volume(scan) || query(db, "BEGIN") ||
         sqlite_exec(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='NexusMusicTrack'",
                     number, &scan->has_schema, NULL) ||
@@ -726,6 +729,7 @@ static int refresh(sqlite *db, unsigned *added, unsigned *removed, unsigned *ski
     *added = scan->count - scan->previously_active;
     *removed = (unsigned)active - scan->previously_active;
     *skipped = scan->skipped;
+    refresh_event(NX_REFRESH_PROGRESS,65,0,0);
     if (scan->has_schema && !*added && !*removed && !scan->changed &&
         !lstat(map_path, &map_stat) && S_ISREG(map_stat.st_mode) &&
         map_stat.st_size == (off_t)(24 + scan->count * NXMP3_MAP_RECORD)) {
@@ -786,7 +790,8 @@ int main(int argc, char **argv)
 #else
     if (argc != 2) return 2;
 #endif
-    run_refresh = !strcmp(argv[1], "refresh");
+    refresh_ui = !strcmp(argv[1], "refresh-ui");
+    run_refresh = refresh_ui || !strcmp(argv[1], "refresh");
     boot = !strcmp(argv[1], "boot");
     if (!run_refresh && !boot && strcmp(argv[1], "recover")) return 2;
 #define CATALOG_PATH(out, leaf) (snprintf(out, sizeof(out), "%s/" leaf, catalog_dir) >= (int)sizeof(out))
@@ -818,7 +823,9 @@ int main(int argc, char **argv)
     result = 0;
 done:
     if (db) sqlite_close(db);
-    if (!result && run_refresh) {
+    if (!result && refresh_ui) {
+        refresh_event(NX_REFRESH_MUSIC,added,removed,skipped);
+    } else if (!result && run_refresh) {
 #ifndef NX_MUSIC_HOST_TEST
         /* The dashboard falls back to Collection if only the status page fails. */
         if (report(added, removed, skipped)) result = 3;

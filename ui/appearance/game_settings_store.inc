@@ -13,6 +13,7 @@ struct game_preferences { unsigned char core, display, compatibility, opl_displa
 static const char settings_default_path[] = "/opt0/bn/nexus/game-settings/default";
 static const char settings_card_path[] = "/opt0/bn/nexus/game-settings/card-default";
 static const char settings_logo_path[] = "/opt0/bn/nexus/game-settings/logo-default";
+static const char settings_ps1_default_path[] = "/opt0/bn/nexus/library/ps1/" NX_PS1_CARD_DEFAULT_NAME;
 
 static int settings_managed_record(const int *uri, int platform)
 {
@@ -107,9 +108,61 @@ static int settings_ps1_card_load(const char *path)
     int size = read_title_state(path, record, sizeof(record));
     if (!size) return NX_PS1_CARD_GAME;
     if (size != 5 || record[0] != 'N' || record[1] != 'X' ||
-        record[2] != 'P' || record[3] != 'V' || record[4] > NX_PS1_CARD_SHARED)
+        record[2] != 'P' || record[3] != 'V' || record[4] > NX_PS1_CARD_MODE_MAX)
         return -1;
     return record[4];
+}
+
+static void settings_ps1_choice_path(const char *card, char path[SETTINGS_PATH_BYTES])
+{
+    const char prefix[] = "/opt0/bn/nexus/library/ps1/" NX_PS1_CARD_CHOICE_PREFIX;
+    unsigned i;
+    for (i = 0; i < sizeof(prefix)-1; ++i) path[i] = prefix[i];
+    card += sizeof("/opt0/bn/nexus/library/ps1/card-")-1;
+    while ((path[i++] = *card++)) {}
+}
+
+static int settings_ps1_read_choice(const char *path)
+{
+    unsigned char record[6];
+    int size = read_title_state(path, record, sizeof(record));
+    if (!size) return NX_PS1_CHOICE_MISSING;
+    if (size != 5 || record[0] != 'N' || record[1] != 'X' || record[2] != 'P' ||
+        record[3] != 'C' || record[4] > NX_PS1_USE_PHYSICAL) return -1;
+    return record[4];
+}
+
+static int settings_ps1_title_choice(const char *card_path, int binding)
+{
+    char path[SETTINGS_PATH_BYTES];
+    settings_ps1_choice_path(card_path, path);
+    int choice = settings_ps1_read_choice(path);
+    if (choice != NX_PS1_CHOICE_MISSING) return choice;
+    if (binding < 0) return -1;
+    if (binding & NX_PS1_CARD_PHYSICAL_WRITE) return NX_PS1_USE_PHYSICAL;
+    if (binding & NX_PS1_CARD_PHYSICAL_READ) return NX_PS1_USE_VIRTUAL;
+    return NX_PS1_USE_DEFAULT;
+}
+
+static int settings_ps1_physical_available(void)
+{
+    unsigned char receipt[71];
+    if (!NEXUS_PS1_PREVIEW ||
+        read_title_state("/opt0/bn/nexus/library/ps1/capabilities", receipt, sizeof(receipt)) != 70 ||
+        receipt[0] != 'N' || receipt[1] != 'X' || receipt[2] != 'P' || receipt[3] != '6' ||
+        receipt[4] != '\n' || receipt[69] != '\n') return 0;
+    for (unsigned i = 5; i < 69; ++i) {
+        unsigned char c = receipt[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return 0;
+    }
+    return 1;
+}
+
+static int settings_ps1_default_card(void)
+{
+    if (settings_ps1_read_choice(settings_ps1_default_path) == NX_PS1_USE_PHYSICAL &&
+        settings_ps1_physical_available()) return NX_PS1_USE_PHYSICAL;
+    return NX_PS1_USE_VIRTUAL;
 }
 
 static int settings_default_card(void)
@@ -188,9 +241,9 @@ static int settings_save(const char *path, struct game_preferences value)
     return save_title_state(path, record, NEXUS_OPL_PREVIEW ? sizeof(record) : 8);
 }
 
-static int settings_use_shared_ps1_pair(const char *path)
+static int settings_save_ps1_choice(const char *path, unsigned char mode)
 {
-    const unsigned char record[] = {'N', 'X', 'P', 'V', NX_PS1_CARD_SHARED};
+    const unsigned char record[] = {'N', 'X', 'P', 'C', mode};
     return save_title_state(path, record, sizeof(record));
 }
 

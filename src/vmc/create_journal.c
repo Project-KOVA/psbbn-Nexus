@@ -268,7 +268,7 @@ int nx_vmc_journal_apply(struct nx_vmc_journal *j, int (*flush_disk)(int),
     if (nx_vmc_transfer(j->file, 0, &h, sizeof(h), 0) || h.magic != MAGIC ||
         h.integrity != checksum(MAGIC, &h, sizeof(h) - sizeof(h.integrity)) ||
         h.start != j->start || h.sectors != j->sectors || h.fingerprint != j->fingerprint ||
-        h.mode > STAGED_PS2 || !h.used || h.used > PAGES) return -1;
+        h.mode > NX_JOURNAL_DISC_SETS || !h.used || h.used > PAGES) return -1;
     size = at_record(h.used);
     if (h.mode == STAGED_PS2) {
         if (nx_vmc_transfer(j->file, size, &staged, sizeof(staged), 0) || !card_extent_valid(j, staged)) return -1;
@@ -314,6 +314,6 @@ int nx_vmc_journal_apply(struct nx_vmc_journal *j, int (*flush_disk)(int),
             (staged && !j->staged_sector && verify_staged(staged, template)))) return -1;
         if ((pass == 1 || pass == 2) && flush_disk(j->disk)) return -1;
     }
-    j->mode = h.mode == 1;
+    j->mode = h.mode == STAGED_PS2 ? 0 : h.mode;
     return 0;
 }

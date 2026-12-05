@@ -93,6 +93,8 @@ static struct {
     int owner, category, album, focus;
     int list, enter_pending, sidebar_hidden, entry_handled, return_top_pending, launching, launch_pad_mask;
     int focus_visual, catalog_count, library_page, focus_visible, focus_children, ordered_options;
+    int refresh_notice;
+    unsigned refresh_notice_since;
     unsigned buttons_down;
     int selected, count, window_start;
     int rows[ROWS], glow, cover, missing, counter;

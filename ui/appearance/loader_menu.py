@@ -73,6 +73,22 @@ def add_navigator_game_options(page):
     return page
 
 
+def add_disc_picker_options(page):
+    for group in (b'optmenu1', b'optmenu2', b'optmenu4'):
+        marker = b'<MENUGROUP id="' + group + b'"'
+        alternate = marker.replace(b'optmenu', b'gptmenu')
+        if alternate in page:
+            continue
+        start = page.index(marker)
+        end = page.index(b'</MENUGROUP>', start)
+        menu = page[start:end]
+        assert b'id="nexus_navigator"' in menu and menu.count(b'<ITEM ') == 4
+        extra = menu.replace(marker, alternate, 1) + b'<ITEM id="nexus_launch_disc" label="Launch Disc" />\n</MENUGROUP>\n'
+        page = page[:start] + extra + page[start:]
+    ET.fromstring(page)
+    return page
+
+
 def add_default_loader_menu(top):
     ns = {'b': 'http://www.scei.co.jp/bn/2002/'}
     root = ET.fromstring(top)
@@ -143,6 +159,23 @@ def add_default_memory_card(top):
   </MENUGROUP>
 '''
     updated = top.replace(b'</RESOURCE>', group+b'</RESOURCE>')
+    ET.fromstring(updated)
+    return updated
+
+
+def add_default_ps1_memory_card(top):
+    anchor = b'<MENUGROUP id="NEXUS-DEFAULT-LOADER"'
+    if anchor not in top or b'id="NEXUS-PS1-CARD-DEFAULT"' in top:
+        return top
+    end = top.index(b'  </MENUGROUP>', top.index(anchor))
+    row = b'    <ITEM id="NEXUS-DEFAULT-PS1-CARD" label="PS1 Memory Card" link="subgroup" subgroup="NEXUS-PS1-CARD-DEFAULT" />\n'
+    group = b'''  <MENUGROUP id="NEXUS-PS1-CARD-DEFAULT" menutype="label" order="left" bgm="continue" mediadetect="false" retgroup="NEXUS-DEFAULT-LOADER" retitem="NEXUS-DEFAULT-PS1-CARD">
+    <TITLE id="TITLE-NEXUS-PS1-CARD-DEFAULT" label="Default PS1 Memory Card" />
+    <ITEM id="NEXUS-PS1-CARD-VIRTUAL" label="PS1 Virtual Memory Card" link="subgroup" subgroup="NEXUS-DEFAULT-LOADER" />
+    <ITEM id="NEXUS-PS1-CARD-PHYSICAL" label="PS1 Physical Memory Card" link="subgroup" subgroup="NEXUS-DEFAULT-LOADER" />
+  </MENUGROUP>
+'''
+    updated = (top[:end] + row + top[end:]).replace(b'</RESOURCE>', group + b'</RESOURCE>')
     ET.fromstring(updated)
     return updated
 
