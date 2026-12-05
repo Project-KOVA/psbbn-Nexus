@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
-#define _LARGEFILE64_SOURCE 1
+#define _GNU_SOURCE 1
 #include "movie_mp4.h"
+#include "movie_bundle.h"
 #include "nexus_exfat.h"
 #include "nexus_layout.h"
 #include "nexus_old_linux.h"
@@ -12,6 +13,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <malloc.h>
+#include <stdarg.h>
+#include <strings.h>
+#include <dlfcn.h>
 /* This libc's pthread prototypes use a later GCC keyword as a parameter name. */
 #define __thread __nx_thread_parameter
 #include <pthread.h>
@@ -45,20 +49,13 @@ int __wrap_posix_memalign(void **result, size_t alignment, size_t bytes)
     return 0;
 }
 
-struct record {
-    char magic[4];
-    uint32_t serial;
-    uint64_t bytes, modified;
-    uint32_t crc;
-    char path[192];
-};
-
 struct session {
-    struct record saved;
+    struct nx_movie_record saved;
     struct nx_exfat volume;
     struct nx_exfat_cursor cursor;
     int disk, audio, gs, width, height, cancelled, have_clock, rate, channels, audio_failed;
     int audio_flags, polling, finish_poll;
+    int named_sample;
     pthread_t pad_thread;
     unsigned frames, pcm_frames;
     int64_t origin;
@@ -84,8 +81,9 @@ static int select_movie(void *ctx, const char *path, const struct nx_exfat_file 
 {
     struct session *s = ctx;
     if (strcmp(path, s->saved.path)) return NX_EX_OK;
-    if (f->directory || !f->length || f->valid_length != f->length ||
-        f->length != s->saved.bytes || f->modified_token != s->saved.modified) return NX_EX_BAD;
+    if (f->directory || !f->length || f->valid_length != f->length) return NX_EX_BAD;
+    if (s->named_sample) s->saved.bytes = f->length;
+    else if (f->length != s->saved.bytes || f->modified_token != s->saved.modified) return NX_EX_BAD;
     nx_exfat_cursor_init(&s->cursor, f);
     return NX_EX_END;
 }
@@ -96,18 +94,28 @@ static int movie_read(void *ctx, uint64_t pos, void *buf, size_t size)
     return nx_exfat_cursor_read(&s->volume, &s->cursor, pos, buf, size);
 }
 
-static int open_movie(struct session *s, unsigned slot)
+static int load_record(struct session *s, unsigned slot)
 {
     char filename[80];
-    snprintf(filename, sizeof(filename), "/opt0/bn/nexus/movies/%08u.map", slot);
+    int scanned = (slot & NX_MOVIE_SCAN_FLAG) != 0;
+    if (scanned) snprintf(filename, sizeof(filename), NX_MOVIE_ENTRIES "/nxv-%08u.psm", slot & ~NX_MOVIE_SCAN_FLAG);
+    else snprintf(filename, sizeof(filename), "/opt0/bn/nexus/movies/%08u.map", slot);
     FILE *map = fopen(filename, "rb");
     if (!map) return -1;
     /* Store fields consecutively, without the C struct's tail padding. */
-    size_t length = offsetof(struct record, path)+sizeof(s->saved.path);
-    int valid = fread(&s->saved, 1, length, map) == length && fgetc(map) == EOF &&
+    size_t length = NX_MOVIE_RECORD_BYTES;
+    int valid = (!scanned || !fseek(map, -(long)length, SEEK_END)) &&
+        fread(&s->saved, 1, length, map) == length && fgetc(map) == EOF &&
         !memcmp(s->saved.magic, "NXV1", 4) && memchr(s->saved.path, 0, sizeof(s->saved.path));
     fclose(map);
-    if (!valid || !s->saved.bytes) return -1;
+    return valid && s->saved.bytes ? 0 : -1;
+}
+
+static int open_movie(struct session *s, unsigned slot)
+{
+    s->named_sample = slot == NX_MOVIE_SAMPLE_SLOT;
+    if (s->named_sample) strcpy(s->saved.path, NX_MOVIE_EXFAT_SAMPLE);
+    else if (load_record(s, slot)) return -1;
     s->disk = open("/dev/hda", O_RDONLY);
     struct nx_linux_metadata meta;
     unsigned long long capacity;
@@ -118,11 +126,164 @@ static int open_movie(struct session *s, unsigned slot)
     struct nx_hybrid_layout layout;
     if (nx_hybrid_layout(&disk, &layout) ||
         nx_exfat_open(&s->volume, &disk, layout.exfat_offset, layout.exfat_length) ||
-        s->saved.serial != s->volume.serial ||
+        (!s->named_sample && s->saved.serial != s->volume.serial) ||
         nx_exfat_walk_under(&s->volume, "Movies", select_movie, s) != NX_EX_END) return -1;
+    if (s->named_sample) return 0;
     uint8_t prefix[4096];
     size_t n = s->saved.bytes < sizeof(prefix) ? (size_t)s->saved.bytes : sizeof(prefix);
     return movie_read(s, 0, prefix, n) || (nxmp3_crc(~0u, prefix, n)^~0u) != s->saved.crc ? -1 : 0;
+}
+
+int nx_movie_collection_duration(unsigned slot)
+{
+    if (slot != NX_MOVIE_SAMPLE_SLOT && (slot & NX_MOVIE_SCAN_FLAG)) {
+        char path[80], magic[4];
+        int seconds;
+        snprintf(path,sizeof(path), NX_MOVIE_ENTRIES "/nxv-%08u.psm", slot & ~NX_MOVIE_SCAN_FLAG);
+        FILE *entry=fopen(path,"rb");
+        if (entry) {
+            int cached=!fseek(entry,66768,SEEK_SET) && fread(magic,1,4,entry)==4 &&
+                !memcmp(magic,"NXI1",4) && fread(&seconds,1,4,entry)==4;
+            fclose(entry);
+            if (cached) return seconds;
+        }
+    }
+    /* Earlier catalogs have only the playback record. Resolve the selected
+       source through the same checks as Play, then read its movie header. */
+    struct session s={0};
+    s.disk=-1;
+    int seconds=-1;
+    if (!open_movie(&s,slot)) {
+        struct nx_reader source={&s,s.saved.bytes,movie_read};
+        seconds=nx_movie_duration(&source);
+    }
+    if (s.disk>=0) close(s.disk);
+    return seconds;
+}
+
+int nx_movie_collection_size(unsigned slot, uint64_t *bytes)
+{
+    struct session s={0};
+    s.disk=-1;
+    int result=slot==NX_MOVIE_SAMPLE_SLOT ? open_movie(&s,slot) : load_record(&s,slot);
+    if (s.disk>=0) close(s.disk);
+    if (!result) *bytes=s.saved.bytes;
+    return result;
+}
+
+typedef int (*stock_movie_play)(void *, int *);
+static struct {
+    struct session *session;
+    char alias[80];
+    int fd;
+    uint64_t position;
+    uint64_t bytes_read;
+} psm_stream;
+
+static int psm_open(const char *path, int flags, ...)
+{
+    const char *name = !strncmp(path,"file:",5) ? path+5 : path;
+    if (psm_stream.session && !strcmp(name,psm_stream.alias)) {
+        if (flags != O_RDONLY || psm_stream.fd >= 0) { errno=EACCES; return -1; }
+        psm_stream.position=0;
+        return psm_stream.fd=dup(psm_stream.session->disk);
+    }
+    if (flags&O_CREAT) {
+        va_list args;
+        va_start(args,flags);
+        int mode=va_arg(args,int);
+        va_end(args);
+        return open(path,flags,mode);
+    }
+    return open(path,flags);
+}
+
+static int is_psm_fd(int fd)
+{
+    return psm_stream.session && fd >= 0 && fd == psm_stream.fd;
+}
+
+static ssize_t psm_read(int fd, void *data, size_t size)
+{
+    if (!is_psm_fd(fd)) return read(fd,data,size);
+    uint64_t available=psm_stream.session->saved.bytes-psm_stream.position;
+    if (size>available) size=(size_t)available;
+    size_t done=0;
+    while (done<size) {
+        size_t chunk=size-done;
+        if (chunk>65536) chunk=65536;
+        if (movie_read(psm_stream.session,psm_stream.position,(char *)data+done,chunk)) {
+            errno=EIO;
+            return done ? (ssize_t)done : -1;
+        }
+        psm_stream.position+=chunk;
+        psm_stream.bytes_read+=chunk;
+        done+=chunk;
+    }
+    return done;
+}
+
+static off_t psm_seek(int fd, off_t offset, int origin)
+{
+    if (!is_psm_fd(fd)) return lseek(fd,offset,origin);
+    uint64_t size=psm_stream.session->saved.bytes;
+    int64_t pos=offset;
+    if (origin==SEEK_CUR) pos+=(int64_t)psm_stream.position;
+    else if (origin==SEEK_END) pos+=(int64_t)size;
+    else if (origin!=SEEK_SET) { errno=EINVAL; return -1; }
+    if (pos<0 || (uint64_t)pos>size) { errno=EINVAL; return -1; }
+    psm_stream.position=(uint64_t)pos;
+    return pos;
+}
+
+static int psm_close(int fd)
+{
+    if (is_psm_fd(fd)) psm_stream.fd=-1;
+    return close(fd);
+}
+
+int nx_movie_psm_supported(const struct nx_reader *);
+int nx_movie_collection_run(unsigned slot);
+
+int nx_movie_collection_play(unsigned slot, void *stock, stock_movie_play play, void *amx, int *args)
+{
+    struct session s={.disk=-1};
+    if (slot==NX_MOVIE_SAMPLE_SLOT || !(slot&NX_MOVIE_SCAN_FLAG) || load_record(&s,slot))
+        return nx_movie_collection_run(slot);
+    const char *ext=strrchr(s.saved.path,'.');
+    if (!ext || strcasecmp(ext,".psm")) return nx_movie_collection_run(slot);
+    int result=-1;
+    if (psm_stream.session || open_movie(&s,slot)) goto done;
+    struct nx_reader source={&s,s.saved.bytes,movie_read};
+    if (!nx_movie_psm_supported(&source)) goto done;
+    /* File I/O slots in the pinned Sony movie.so. Scope the redirection to
+       this call and this exact catalog alias. The stock PSS/IPU code is untouched. */
+    static const struct { size_t offset; const char *symbol; void *hook; } ops[]={
+        {0x597cc,"open",psm_open},{0x59360,"read",psm_read},
+        {0x590d4,"lseek",psm_seek},{0x59878,"close",psm_close}
+    };
+    unsigned char *reader=dlsym(stock,"strFileOpenAndGetFileSize");
+    const uint32_t *entry=(const uint32_t *)reader;
+    void *prior[sizeof(ops)/sizeof(ops[0])];
+    if (!entry || entry[0]!=0x3c1c0006u || entry[1]!=0x279c0b50u || entry[2]!=0x0399e021u) goto done;
+    for (unsigned i=0; i<sizeof(ops)/sizeof(ops[0]); ++i) {
+        prior[i]=dlsym(stock,ops[i].symbol);
+        if (!prior[i] || *(void **)(reader+ops[i].offset)!=prior[i]) goto done;
+    }
+    snprintf(psm_stream.alias,sizeof(psm_stream.alias),NX_MOVIE_ENTRIES "/nxv-%08u.psm",slot&~NX_MOVIE_SCAN_FLAG);
+    psm_stream.session=&s;
+    psm_stream.fd=-1;
+    psm_stream.bytes_read=0;
+    for (unsigned i=0; i<sizeof(ops)/sizeof(ops[0]); ++i) *(void **)(reader+ops[i].offset)=ops[i].hook;
+    result=play(amx,args);
+    for (unsigned i=0; i<sizeof(ops)/sizeof(ops[0]); ++i) *(void **)(reader+ops[i].offset)=prior[i];
+    if (psm_stream.fd>=0) close(psm_stream.fd);
+    psm_stream.session=NULL;
+    fprintf(stderr,"Nexus PSM: stock player result %d, exFAT bytes read %llu\n",
+            result,(unsigned long long)psm_stream.bytes_read);
+done:
+    if (s.disk>=0) close(s.disk);
+    return result;
 }
 
 static void read_back(struct session *s)
@@ -253,7 +414,7 @@ int nx_movie_collection_run(unsigned slot)
 {
     struct session s = {.disk=-1, .audio=-1};
     int err=-1;
-    const char *phase="exFAT open";
+    const char *phase="movie source open";
     if (open_movie(&s, slot)) goto done;
     phase="GS setup";
     int *gp = ps2_gs_get_gparam();

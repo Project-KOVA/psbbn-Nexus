@@ -26,6 +26,10 @@ int main(void)
     expected_boot_token=library_receipt;
     amx[AMX_CIP]=0x1426c;
     assert(collection_sonic_path(amx,(int[]){12,8192,9000,9500})==2&&library_launch.armed);
+    library_receipt="NXP4|test physical-card handoff";
+    expected_boot_token=library_receipt;
+    amx[AMX_CIP]=0x1426c;
+    assert(collection_sonic_path(amx,(int[]){12,8192,9000,9500})==2&&library_launch.armed);
     amx[AMX_CIP]=0x1426c;library_worker_result=1;
     assert(collection_sonic_path(amx,(int[]){12,8192,9000,9500})==-7&&!library_launch.armed);
     library_worker_result=0;

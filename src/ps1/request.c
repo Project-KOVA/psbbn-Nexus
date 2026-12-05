@@ -47,7 +47,9 @@ static int path_valid(const char *p)
 }
 static int native_fields_valid(const struct nx_ps1_request *r)
 {
-    return r && r->id && r->card_mode<=NX_PS1_CARD_SHARED && r->image_bytes>0x100000u && r->image_bytes<=NX_PS1_IMAGE_MAX &&
+    return r && r->id && r->card_mode<=NX_PS1_CARD_MODE_MAX &&
+        (!(r->card_mode & NX_PS1_CARD_PHYSICAL_READ) || !present(r->set_sha256,32)) &&
+        r->image_bytes>0x100000u && r->image_bytes<=NX_PS1_IMAGE_MAX &&
         !((r->image_bytes-0x100000u)%2352u) &&
         present(r->volume_id,16) && present(r->header_sha1,20) && path_valid(r->path);
 }
@@ -118,7 +120,8 @@ int nx_ps1_token_encode(const struct nx_ps1_request *r,char out[NX_PS1_TOKEN_BYT
     put(raw+20,r->volume_offset,8);put(raw+28,r->volume_bytes,8);put(raw+36,r->volume_serial,4);
     memcpy(raw+40,r->volume_id,16);memcpy(raw+56,r->header_sha1,20);
     raw[76]=(unsigned char)r->card_mode;
-    memcpy(out,r->card_mode==NX_PS1_CARD_SHARED?"NXP2|":"NXP1|",5);
+    memcpy(out,r->card_mode & NX_PS1_CARD_PHYSICAL ? "NXP4|" :
+        r->card_mode==NX_PS1_CARD_SHARED ? "NXP2|" : "NXP1|",5);
     for(i=0;i<78;i+=3) {
         unsigned v=(unsigned)raw[i]<<16|(unsigned)raw[i+1]<<8|raw[i+2];
         out[at++]=alphabet[v>>18];out[at++]=alphabet[(v>>12)&63];
@@ -130,17 +133,18 @@ int nx_ps1_token_encode(const struct nx_ps1_request *r,char out[NX_PS1_TOKEN_BYT
 int nx_ps1_token_decode(const char *token,struct nx_ps1_request *out)
 {
     struct nx_ps1_request r;unsigned char raw[78];char canonical[NX_PS1_TOKEN_BYTES];
-    size_t n=bounded(token,NX_PS1_TOKEN_BYTES);unsigned i,at=0;int shared;
+    size_t n=bounded(token,NX_PS1_TOKEN_BYTES);unsigned i,at=0;int has_mode;
     if(!out)return 0;
     memset(out,0,sizeof(*out));memset(&r,0,sizeof(r));
     if(n<NX_PS1_TOKEN_BYTES && n>=5 && !memcmp(token,"NXP3|",5))return set_decode(token,n,out);
-    if(n==NX_PS1_TOKEN_BYTES || n<120 || (memcmp(token,"NXP1|",5)&&memcmp(token,"NXP2|",5)) || token[109]!='|')return 0;
-    shared=token[3]=='2';
+    if(n==NX_PS1_TOKEN_BYTES || n<120 ||
+       (memcmp(token,"NXP1|",5)&&memcmp(token,"NXP2|",5)&&memcmp(token,"NXP4|",5)) || token[109]!='|')return 0;
+    has_mode=token[3]!='1';
     for(i=5;i<109;i+=4) {
         unsigned j,v=0;
         for(j=0;j<4;++j) {
             const char *p=strchr(alphabet,token[i+j]);
-            if(i==105&&j>=(shared?3u:2u)) {if(token[i+j]!='=')return 0;v<<=6;}
+            if(i==105&&j>=(has_mode?3u:2u)) {if(token[i+j]!='=')return 0;v<<=6;}
             else {if(!p || !*p)return 0;v=(v<<6)|(unsigned)(p-alphabet);}
         }
         raw[at++]=(unsigned char)(v>>16);raw[at++]=(unsigned char)(v>>8);raw[at++]=(unsigned char)v;
@@ -183,7 +187,7 @@ int nx_ps1_arguments_build(const struct nx_ps1_request *r,struct nx_ps1_argument
     key[16]=0;
     snprintf(out->file,sizeof(out->file),"mass0:/%s",r->path);
     for(i=0;i<2;++i) {
-        if(r->card_mode==NX_PS1_CARD_SHARED)
+        if(r->card_mode & NX_PS1_CARD_SHARED)
             snprintf(out->cards[i],sizeof(out->cards[i]),NX_PS1_SHARED_DIR "/card%u.vmc",i);
         else snprintf(out->cards[i],sizeof(out->cards[i]),"/POPS/CARDS/NX_%s/card%u.vmc",key,i);
     }
@@ -197,6 +201,16 @@ int nx_ps1_arguments_build(const struct nx_ps1_request *r,struct nx_ps1_argument
     out->argv[11]="--volume-id";out->argv[12]=out->volume;
     out->argv[13]="--license";out->argv[14]="--no-code-validation";
     out->argc=15;
+    if(r->card_mode & NX_PS1_CARD_PHYSICAL_WRITE) {
+        /* The VMC paths identify the disc set's save binding. The bridge
+         * serves slot 1 from the physical card instead of opening card0. */
+        out->argv[out->argc++]="--physical-card0-write";
+    } else if(r->card_mode & NX_PS1_CARD_PHYSICAL_READ) {
+        /* Snapshot mode forbids --card0. Keep the selected VMC in slot 2. */
+        out->argv[7]="--physical-card0-readonly";
+        for(i=8;i<14;++i)out->argv[i]=out->argv[i+1];
+        out->argv[--out->argc]=NULL;
+    }
     if(nx_ps1_descriptor_path(r->set_sha256,out->descriptor)) {
         out->argv[out->argc++]="--disc-set";
         out->argv[out->argc++]=out->descriptor;

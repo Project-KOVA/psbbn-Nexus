@@ -154,14 +154,29 @@ if __name__ == '__main__':
         container()
     else:
         workspace = Path(__file__).resolve().parents[2]
-        candidate = Path(sys.argv[1]).resolve() if len(sys.argv)==2 else workspace/'build/ps1-library-v01'
-        output = candidate/'worker'
-        # Mount the entire candidate to access the pinned headers and manifests.
-        command = ['docker','run','--rm','--network','none','--read-only','--tmpfs','/tmp','--tmpfs','/build',
-            '--mount','type=volume,source=nexus-open-bn-v01,target=/work,readonly',
-            '--mount',f'type=bind,source={workspace},target=/nexus,readonly',
-            '--mount',f'type=bind,source={output.parent},target=/candidate', 'psbbn-nexus-open-bn-env:v01',
-            'python3','/nexus/tools/ps1/build_library_worker.py','--container']
+        common = subprocess.check_output(['git', '-C', str(workspace), 'rev-parse',
+                                          '--path-format=absolute', '--git-common-dir'], text=True).strip()
+        shared = Path(common).parent
+        if len(sys.argv) > 2:
+            raise SystemExit('Usage: build_library_worker.py [candidate-directory]')
+        if len(sys.argv) == 2:
+            candidate = Path(sys.argv[1]).resolve(strict=True)
+            output = candidate / 'worker'
+        else:
+            candidate = shared / 'build/ps1-auto-sets-v06/runtime'
+            output = workspace / 'build/ps1-disc-worker/worker'
+            output.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(candidate / 'worker/sqlite2', output / 'sqlite2', dirs_exist_ok=True)
+        # The checked-out branch supplies all source. Only the worker output is writable.
+        command = ['docker', 'run', '--rm', '--pull', 'never', '--network', 'none', '--read-only',
+                   '--tmpfs', '/tmp', '--tmpfs', '/build',
+                   '--mount', 'type=volume,source=nexus-open-bn-v01,target=/work,readonly',
+                   '--mount', f'type=bind,source={workspace},target=/nexus,readonly']
+        if shared != workspace:
+            command += ['--mount', f'type=bind,source={shared / "build"},target=/nexus/build,readonly']
+        command += ['--mount', f'type=bind,source={candidate},target=/candidate,readonly',
+                    '--mount', f'type=bind,source={output},target=/candidate/worker',
+                    'psbbn-nexus-open-bn-env:v01', 'python3', '/nexus/tools/ps1/build_library_worker.py', '--container']
         result = subprocess.run(command,capture_output=True)
         (output/'container.log').write_bytes(result.stdout+result.stderr)
         print((result.stdout+result.stderr).decode(errors='replace')[-3000:])

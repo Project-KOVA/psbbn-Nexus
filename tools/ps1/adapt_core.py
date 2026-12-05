@@ -30,14 +30,14 @@ def patch_iop_wait(name, text):
     return text
 
 
-def main():
+def main(args=()):
     tree=OUT/'psxcore'
     manifest=json.loads((OUT/'inputs.json').read_text())
     owned={'include/nexus_ps1.h':'include/nexus_ps1.h',
            'include/nexus_ps1_core.h':'include/nexus_ps1_core.h',
            'src/ps1/request.c':'nexus_request.c', 'src/ps1/guard.c':'nexus_guard.c',
            'src/ps1/native_entry.inc':'nexus_entry.inc','src/ps1/iop_wait.h':'nexus_iop_wait.h'}
-    if sys.argv[1:]==['--refresh-owned']:
+    if list(args)==['--refresh-owned']:
         previous=json.loads((OUT/'adapter.json').read_text())
         for name,value in previous['adapted_sources'].items():
             assert digest(tree/name)==value,name
@@ -48,7 +48,7 @@ def main():
         (OUT/'adapter.json').write_text(json.dumps(previous,indent=2)+'\n')
         print('Refreshed checked Nexus-owned adapter files only.')
         return
-    assert not sys.argv[1:]
+    assert not args
     for name,value in manifest['sources'].items():
         assert digest(tree/name)==value,name
     for source,target in owned.items():
@@ -82,6 +82,13 @@ int main(int argc,char **argv) {
             text=once(text,'\tmkdir -p build/runtime\n',
                 '\tmkdir -p build/runtime\n\tcp nexus_request.c nexus_guard.c nexus_entry.inc build/runtime/\n')
         elif name=='runtime/file_storage.c':
+            if 'CARD0_PHYSICAL_WRITE' in text:
+                text = once(text,
+                    '    if (card0_source != CARD0_FILE && (request_path || np_file_probe_only || np_file_disc_set_selected() || card_seen[0]))\n',
+                    '    /* The standard card snapshot remains bound when the disc changes.\n'
+                    '     * Explicit card0 identifies the save binding and is never opened. */\n'
+                    '    if (card0_source != CARD0_FILE && (request_path || np_file_probe_only ||\n'
+                    '        (card0_source != CARD0_PHYSICAL_WRITE && (np_file_disc_set_selected() || card_seen[0]))))\n')
             text=once(text, '#include "file_storage.h"', '#include "file_storage.h"\n#include "nexus_ps1.h"')
             text=once(text,'        np_file_disc_save_binding(r->cards,',
                 '        unsigned char digest[32];char expected_path[96];\n'
@@ -104,4 +111,4 @@ int main(int argc,char **argv) {
 
 
 if __name__=='__main__':
-    main()
+    main(sys.argv[1:])

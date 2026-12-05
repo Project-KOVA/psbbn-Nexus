@@ -10,6 +10,8 @@ struct nx_exfat_file {
     uint32_t cluster;
     uint64_t length,valid_length,modified_token;
     unsigned contiguous,directory,root;
+    uint32_t created_datetime;
+    unsigned char created_10ms;
 };
 struct nx_exfat {
     struct nx_reader input;

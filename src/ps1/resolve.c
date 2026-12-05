@@ -88,7 +88,8 @@ int nx_ps1_cards(struct nx_exfat *v,const struct nx_ps1_request *r)
 {
     struct nx_ps1_arguments args;
     if(!nx_ps1_arguments_build(r,&args))return -1;
-    return card_image(v,args.cards[0])||card_image(v,args.cards[1])?-1:0;
+    if(!(r->card_mode & NX_PS1_CARD_PHYSICAL) && card_image(v,args.cards[0]))return -1;
+    return card_image(v,args.cards[1]);
 }
 int nx_ps1_dependencies(struct nx_exfat *v,const struct nx_ps1_request *r)
 { return nx_ps1_firmware(v)||nx_ps1_cards(v,r)?-1:0; }

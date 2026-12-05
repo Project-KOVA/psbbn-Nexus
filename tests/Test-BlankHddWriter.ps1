@@ -124,7 +124,8 @@ if ($RequireFixManifest) {
     if (!$Fresh) { throw 'Use the fresh-install path to check required fixes.' }
     . (Join-Path $toolsPath 'Nexus-PackageRequirements.ps1')
     $manifest = Get-Content -LiteralPath (Join-Path $out 'nexus-package.json') -Raw | ConvertFrom-Json
-    $requirements = Get-NexusPackageRequirements $manifest
+    $manifestPath = Join-Path $out 'nexus-package.json'
+    $requirements = Get-NexusPackageRequirements $manifest $manifestPath (Get-FileHash $manifestPath).Hash fresh
     if (!$requirements -or $manifest.system.sha256 -cne $package.system.sha256) { throw 'Expected the required-fix package.' }
 }
 $journal = Join-Path $out ('writer-model-' + [Guid]::NewGuid().ToString('N'))
@@ -150,7 +151,7 @@ try {
     if ($Fresh) {
         $disk.Dirty = $true
         $verifyRequired = if ($requirements) { $requirements.Verifier } else { $null }
-        if ($requirements) {
+        if ($requirements -and $manifest.version -eq 2) {
             # A declared worker that disagrees with the source image must fail
             # before formatting starts, even when the overall image hash matches.
             $worker = $manifest.required.components | Where-Object path -eq '/bn/nexus/music-refresh'
@@ -179,7 +180,11 @@ try {
         if ([IO.File]::ReadAllText((Join-Path $journal 'writer-stage.txt')) -notmatch 'System, MBR and game volume verified') {
             throw 'Fresh install did not finish its raw-device verification.'
         }
-        if ($manager) {
+        if ($manifest.version -eq 3) {
+            [ordered]@{image_sha256=$package.system.sha256; components_verified=$requirements.Paths.Count;
+                formatting_verified=$true; flushes=$disk.Flushes; physical_access=$false} | ConvertTo-Json |
+                Set-Content -LiteralPath (Join-Path $out 'fresh-model.json')
+        } elseif ($manager) {
             [ordered]@{image_sha256=$package.system.sha256; required_components=$requirements.Paths;
                 formatting_verified=$true; mismatched_component_refused_before_write=$true;
                 result=$result; physical_access=$false} | ConvertTo-Json -Depth 5 |

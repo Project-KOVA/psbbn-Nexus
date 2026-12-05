@@ -58,9 +58,10 @@ static int native(int call,void *a,const int *v)
 int main(void)
 {
     int load[]={16,64,0,0,0},pad[]={20,4,8,12,16,0},result;
-    for(int music=0;music<=1;music++) {
-        result_id=music?"NEXUS-MUSIC-RESULT":"NEXUS-LIBRARY-RESULT";
-        literal(address(0,64),music?REFRESH_SCRIPT "nexus-music-refresh.xml":JACKET_REFRESH_URI);
+    for(int media=0;media<=2;media++) {
+        int music=media==1,movies=media==2;
+        result_id=movies?"NEXUS-MOVIES-RESULT":music?"NEXUS-MUSIC-RESULT":"NEXUS-LIBRARY-RESULT";
+        literal(address(0,64),movies?REFRESH_SCRIPT "nexus-movie-refresh.xml":music?REFRESH_SCRIPT "nexus-music-refresh.xml":JACKET_REFRESH_URI);
         pc=0xe004;assert(stock_refresh_xml(0,load,&result));
         assert(strstr(page,"nexus-refresh-busy.xml")&&strstr(arguments,"menu_id="));
         mem[1844/4]=42;pc=0x7ef4;selected=0;running=1;
@@ -73,17 +74,18 @@ int main(void)
         events[2]=(struct nx_refresh_event){NX_REFRESH_PS1,0,2,0};
         events[3]=(struct nx_refresh_event){NX_REFRESH_USB,2,0,0};
         events[4]=(struct nx_refresh_event){NX_REFRESH_MUSIC,2,1,3};
-        event_count=5;running=0;stock_refresh_pad(0,pad);
-        if(!music){assert(refresh_view.step==SCAN_PS1);stock_refresh_pad(0,pad);
+        events[5]=(struct nx_refresh_event){NX_REFRESH_MOVIES,2,0,3};
+        event_count=6;running=0;stock_refresh_pad(0,pad);
+        if(!media){assert(refresh_view.step==SCAN_PS1);stock_refresh_pad(0,pad);
             assert(refresh_view.step==SCAN_ARTWORK);stock_refresh_pad(0,pad);}
         assert(percent==100);
         stock_refresh_pad(0,pad);assert(!strcmp(script,"progress_window"));
         state=2;stock_refresh_pad(0,pad);assert(!strcmp(script,"confirm_d"));
-        assert(!strcmp(message,music?"msg=Music: 2 added, 1 removed, 3 skipped":
+        assert(!strcmp(message,movies?"msg=Movies: 2 added, 0 removed, 3 skipped":music?"msg=Music: 2 added, 1 removed, 3 skipped":
             "msg=HDD PS2: 3 added, 1 removed\nHDD PS1: 0 added, 2 removed\nUSB: 2 hidden, 0 restored"));
         state=2;stock_refresh_pad(0,pad);mem[2]=0x4000;stock_refresh_pad(0,pad);assert(!mem[2]);
         stock_refresh_pad(0,pad);assert(mem[1]==CONFIRM&&mem[2]==CONFIRM);
-        pc=0xe004;literal(address(0,64),music?REFRESH_SCRIPT "music/music.xml":REFRESH_SCRIPT "game/game.xml");
+        pc=0xe004;literal(address(0,64),movies?REFRESH_SCRIPT "movie/movie.xml":music?REFRESH_SCRIPT "music/music.xml":REFRESH_SCRIPT "game/game.xml");
         assert(!stock_refresh_xml(0,load,&result)&&!refresh_view.page);
         mem[1]=mem[2]=0;
     }

@@ -9,7 +9,18 @@
 #define NX_PS1_IMAGE_MAX 0x7fffffffU
 #define NX_PS1_EXEC "hdd0:PP.NEXUS.PSX:pfs:/psxcore/psxcore.elf"
 #define NX_PS1_SHARED_DIR "/POPS/CARDS/NX_SHARED"
-enum { NX_PS1_CARD_GAME, NX_PS1_CARD_SHARED };
+#define NX_PS1_CARD_DEFAULT_NAME "card-default"
+#define NX_PS1_CARD_CHOICE_PREFIX "choice-"
+#define NX_PS1_CARD_CHOICE_MAGIC "NXPC"
+enum { NX_PS1_USE_DEFAULT, NX_PS1_USE_VIRTUAL, NX_PS1_USE_PHYSICAL, NX_PS1_CHOICE_MISSING };
+enum {
+    NX_PS1_CARD_GAME = 0,
+    NX_PS1_CARD_SHARED = 1,
+    NX_PS1_CARD_PHYSICAL_READ = 2,
+    NX_PS1_CARD_PHYSICAL_WRITE = 4,
+    NX_PS1_CARD_PHYSICAL = NX_PS1_CARD_PHYSICAL_READ | NX_PS1_CARD_PHYSICAL_WRITE,
+    NX_PS1_CARD_MODE_MAX = NX_PS1_CARD_PHYSICAL_WRITE | NX_PS1_CARD_SHARED
+};
 /* In-process data, never serialize the native struct. Token integers are LE.
  * Marker is PsxCore's 16-byte volume identity, not the exFAT serial.
  * modified_token is Nexus's packed exFAT timestamp, not a POSIX timestamp. */
@@ -24,7 +35,7 @@ struct nx_ps1_request {
 struct nx_ps1_arguments {
     char file[80], cards[2][80], volume[33];
     char descriptor[96];
-    char *argv[18];
+    char *argv[19];
     int argc;
 };
 /* Failed encodes/decodes clear the output. Callers must use distinct buffers. */

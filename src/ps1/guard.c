@@ -19,7 +19,8 @@ const char *nx_ps1_native_guard(const struct nx_ps1_request *expected,const NpFi
        memcmp(actual->header_sha1,expected->header_sha1,20) ||
        memcmp(actual->disc_volume,expected->volume_id,16) ||
        memcmp(actual->save_volume,expected->volume_id,16))return "nexus-ps1-identity";
-    if(strcmp(actual->cards[0],args.cards[0]) || strcmp(actual->cards[1],args.cards[1]))
+    if((!(expected->card_mode & NX_PS1_CARD_PHYSICAL_READ) && strcmp(actual->cards[0],args.cards[0])) ||
+       strcmp(actual->cards[1],args.cards[1]))
         return "nexus-ps1-cards";
     if(actual->options.mode!=NP_COMPAT_CUSTOM || actual->options.enable!=NP_FIX_LICENSE ||
        actual->options.disable!=NP_FIX_CODE_VALIDATION)return "nexus-ps1-options";

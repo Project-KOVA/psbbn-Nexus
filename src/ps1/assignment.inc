@@ -65,7 +65,7 @@ static int set_action(struct nx_exfat *volume, const char *action, const char *u
     memset(&catalog, 0, sizeof(catalog));
     memset(&search, 0, sizeof(search));
     if (!nx_ps1_uri_id(uri, &id)) return -1;
-    snprintf(name, sizeof(name), "set-%016llx", (unsigned long long)id);
+    set_state_name(name,id);
     if (!strcmp(action,"assign") && !strcmp(arg,"single")) {
         if (!state_path(path,name)) return -1;
         dir = open(state_root,O_RDONLY|O_DIRECTORY|O_NOFOLLOW);
@@ -79,6 +79,8 @@ static int set_action(struct nx_exfat *volume, const char *action, const char *u
         !runtime_enabled() || catalog_load(&catalog) ||
         !nx_ps1_catalog_select(&catalog,id,catalog.generation,&search.request) ||
         card_preference(&search.request)<0 || nx_ps1_resolve(volume,&search.request)) goto end;
+    /* Assigned sets always use their VMC binding, including after a standalone title gains more discs. */
+    search.request.card_mode &= NX_PS1_CARD_SHARED;
     stage = "PS1 disc assignment";
     if (arg && !set_hex(arg,search.request.set_sha256)) goto end;
     if (!strcmp(action,"assign")) {

@@ -4,14 +4,14 @@
 #include "../../src/media/music_map.h"
 
 #define REFRESH_SCRIPT "file:/opt0/bn/script/"
-enum { PAGE_LIBRARY=1, PAGE_MUSIC, STOCK_SCRIPT_STATE=0x51ada8 };
+enum { PAGE_LIBRARY=1, PAGE_MUSIC, PAGE_MOVIES, STOCK_SCRIPT_STATE=0x51ada8 };
 enum { REFRESH_ENTER, REFRESH_RUNNING, REFRESH_FINISH_BAR, REFRESH_RESULT, REFRESH_OPEN };
-enum refresh_step { RECOVER_VOLUME, SCAN_PS2, SCAN_PS1, SCAN_ARTWORK, SCAN_MUSIC };
+enum refresh_step { RECOVER_VOLUME, SCAN_PS2, SCAN_PS1, SCAN_ARTWORK, SCAN_MUSIC, SCAN_MOVIES };
 static struct {
     int page, phase, pid, pipe, object, outcome;
     enum refresh_step step;
     unsigned progress, shown, received;
-    struct nx_refresh_event results[NX_REFRESH_USB_DISABLED+1];
+    struct nx_refresh_event results[NX_REFRESH_MOVIES_UPDATED+1];
 } refresh_view;
 extern int collection_refresh_pipe(int descriptors[2]);
 
@@ -23,7 +23,8 @@ static int refresh_command(const char *cmd)
 static int start_refresh_job(enum refresh_step step)
 {
     int ends[2],pid=-1;
-    const char *file=step==SCAN_MUSIC?NXMP3_REFRESH_WORKER:step==SCAN_PS2?"/opt0/bn/nexus/library/worker":
+    const char *file=step==SCAN_MOVIES?"/opt0/bn/nexus/movies/register":
+                     step==SCAN_MUSIC?NXMP3_REFRESH_WORKER:step==SCAN_PS2?"/opt0/bn/nexus/library/worker":
                      step==SCAN_ARTWORK?NX_JACKET_WORKER:"/opt0/bn/nexus/library/ps1/worker";
     const char *argv[]={file,step==RECOVER_VOLUME?"recover-volume":step==SCAN_ARTWORK?0:"refresh-ui",0};
     const char *env[]={0};
@@ -58,7 +59,7 @@ static void read_refresh_events(void)
         if(count!=(int)sizeof(e))break;
         if(e.kind==NX_REFRESH_PROGRESS) {
             if(e.first>refresh_view.progress && e.first<100)refresh_view.progress=e.first;
-        } else if(e.kind>=NX_REFRESH_PS2 && e.kind<=NX_REFRESH_USB_DISABLED) {
+        } else if(e.kind>=NX_REFRESH_PS2 && e.kind<=NX_REFRESH_MOVIES_UPDATED) {
             refresh_view.results[e.kind]=e;
             refresh_view.received|=1u<<e.kind;
         }
@@ -96,7 +97,7 @@ static int poll_refresh_job(void)
     case SCAN_ARTWORK:
         if(failed)refresh_view.received|=1u<<NX_REFRESH_ART_FAILED;
         break;
-    case SCAN_MUSIC: break;
+    case SCAN_MOVIES: case SCAN_MUSIC: break;
     }
     return 1;
 }
@@ -123,7 +124,15 @@ static void refresh_message(int *p)
 {
     p=literal(p,"msg=");
     if(has_refresh_result(NX_REFRESH_BUSY)){literal(p,"Drive recovery pending. Retry refresh.");return;}
-    if(refresh_view.page==PAGE_MUSIC) {
+    if(refresh_view.page==PAGE_MOVIES) {
+        const struct nx_refresh_event *e=&refresh_view.results[NX_REFRESH_MOVIES];
+        unsigned updated=has_refresh_result(NX_REFRESH_MOVIES_UPDATED)?refresh_view.results[NX_REFRESH_MOVIES_UPDATED].first:0;
+        if(refresh_view.outcome||!has_refresh_result(NX_REFRESH_MOVIES)){literal(p,"Movie refresh failed. Check the drive and retry.");return;}
+        if(!e->first&&!e->second&&!e->third&&!updated){literal(p,"No changes.");return;}
+        p=refresh_counts(literal(p,"Movies: "),NX_REFRESH_MOVIES," added, "," removed, ");
+        p=literal(refresh_number(p,e->third)," skipped");
+        if(updated)literal(refresh_number(literal(p,", "),updated)," updated");
+    } else if(refresh_view.page==PAGE_MUSIC) {
         if(!has_refresh_result(NX_REFRESH_MUSIC)){literal(p,"Music refresh failed. Check the drive and retry.");return;}
         p=refresh_counts(literal(p,"Music: "),NX_REFRESH_MUSIC," added, "," removed, ");
         literal(refresh_number(p,refresh_view.results[NX_REFRESH_MUSIC].third)," skipped");
@@ -155,7 +164,8 @@ static int refresh_dialog(void *amx,int offset,int *buf,int result)
     buf[0]=0;
     literal(buf+1,result?"confirm_d":"progress_window");
     if(result)refresh_message(buf+24);
-    else literal(buf+24,refresh_view.page==PAGE_MUSIC?"msg=Refreshing Music":"msg=Refreshing Library");
+    else literal(buf+24,refresh_view.page==PAGE_MOVIES?"msg=Refreshing Movies":
+                        refresh_view.page==PAGE_MUSIC?"msg=Refreshing Music":"msg=Refreshing Library");
     native(ATTACH_SCRIPT,amx,(int[]){16,object,offset,offset+4,offset+96});
     refresh_public(amx,object,offset,buf,"manager",self(amx));
     int *focus=address(amx,1820);
@@ -167,7 +177,8 @@ static int stock_refresh_xml(void *amx,const int *args,int *result)
 {
     if(args[0]!=16||args[4]||next_instruction(amx)!=0xe004||!find_script(amx,2644,64976))return 0;
     int open_music=entry_file(amx,args[1],REFRESH_SCRIPT "music/music.xml");
-    if(refresh_view.phase==REFRESH_OPEN && (open_music||entry_file(amx,args[1],REFRESH_SCRIPT "game/game.xml")))
+    if(refresh_view.phase==REFRESH_OPEN && (open_music||entry_file(amx,args[1],REFRESH_SCRIPT "game/game.xml")||
+                                           entry_file(amx,args[1],REFRESH_SCRIPT "movie/movie.xml")))
         refresh_view.page=0;
     if(open_music) {
         if(!refresh_view.pid&&!vmc_creation_pending()&&
@@ -177,16 +188,18 @@ static int stock_refresh_xml(void *amx,const int *args,int *result)
     }
     int game=entry_file(amx,args[1],JACKET_REFRESH_URI);
     int music=entry_file(amx,args[1],REFRESH_SCRIPT "nexus-music-refresh.xml");
-    if(!game&&!music)return 0;
+    int movies=entry_file(amx,args[1],REFRESH_SCRIPT "nexus-movie-refresh.xml");
+    if(!game&&!music&&!movies)return 0;
     int offset,*buf;
     if(!begin_scratch(amx,128,&offset,&buf)){*result=0;return 1;}
     if(refresh_view.pid){end_scratch(amx,offset);*result=0;return 1;}
-    refresh_view.page=game?PAGE_LIBRARY:PAGE_MUSIC;
+    refresh_view.page=movies?PAGE_MOVIES:game?PAGE_LIBRARY:PAGE_MUSIC;
     refresh_view.phase=REFRESH_ENTER; refresh_view.object=0;
     refresh_view.progress=refresh_view.shown=refresh_view.received=0;
     refresh_view.outcome=0;
     literal(buf,REFRESH_SCRIPT "nexus-refresh-busy.xml");
-    literal(buf+64,game?"menu_id=NEXUS-LIBRARY-BUSY;channel_id=BNCH-UTILITY":"menu_id=NEXUS-MUSIC-BUSY;channel_id=BNCH-MUSIC");
+    literal(buf+64,movies?"menu_id=NEXUS-MOVIES-BUSY;channel_id=BNCH-MOVIE":
+                   game?"menu_id=NEXUS-LIBRARY-BUSY;channel_id=BNCH-UTILITY":"menu_id=NEXUS-MUSIC-BUSY;channel_id=BNCH-MUSIC");
     /* xmlLoadStart(uri, post, args, window mode). */
     *result=native(XML_LOAD_START,amx,(int[]){16,offset,args[2],offset+256,args[4]});
     end_scratch(amx,offset);
@@ -200,7 +213,8 @@ static void stock_refresh_pad(void *amx,const int *args)
     if(!item||!*item||!begin_scratch(amx,192,&offset,&buf))return;
     literal(buf,"id");
     if(!native(DOM_GET_DATA,amx,(int[]){16,*item,offset,offset+16,32})||
-       !entry_file(amx,offset+16,refresh_view.page==PAGE_MUSIC?"NEXUS-MUSIC-RESULT":"NEXUS-LIBRARY-RESULT"))goto done;
+       !entry_file(amx,offset+16,refresh_view.page==PAGE_MOVIES?"NEXUS-MOVIES-RESULT":
+                                 refresh_view.page==PAGE_MUSIC?"NEXUS-MUSIC-RESULT":"NEXUS-LIBRARY-RESULT"))goto done;
     if(refresh_view.phase==REFRESH_OPEN) {
         int *held=address(amx,args[1]),*edge=address(amx,args[2]);
         if(held&&edge&&!*held&&!*edge){*held=*edge=CONFIRM;goto done;}
@@ -210,11 +224,12 @@ static void stock_refresh_pad(void *amx,const int *args)
     case REFRESH_ENTER:
         refresh_view.object=refresh_dialog(amx,offset,buf,0);
         int busy=vmc_creation_pending();
-        if(busy&&refresh_view.page==PAGE_MUSIC) {
+        if(busy&&refresh_view.page!=PAGE_LIBRARY) {
             refresh_view.received|=1u<<NX_REFRESH_BUSY;
             refresh_view.phase=REFRESH_FINISH_BAR;
         }
-        else if(start_refresh_job(busy?RECOVER_VOLUME:refresh_view.page==PAGE_MUSIC?SCAN_MUSIC:SCAN_PS2))
+        else if(start_refresh_job(busy?RECOVER_VOLUME:refresh_view.page==PAGE_MOVIES?SCAN_MOVIES:
+                                  refresh_view.page==PAGE_MUSIC?SCAN_MUSIC:SCAN_PS2))
             refresh_view.phase=REFRESH_RUNNING;
         else {refresh_view.outcome=1;refresh_view.phase=REFRESH_FINISH_BAR;}
         break;

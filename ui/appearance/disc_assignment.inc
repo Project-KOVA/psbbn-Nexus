@@ -11,16 +11,6 @@ static int settings_group_count(void)
     return read_title_state(path,&count,1)==1 && count>=2 && count<=4 ? count : 0;
 }
 
-static int settings_has_disc_set(void)
-{
-    char path[] = "/opt0/bn/nexus/library/ps1/set-0000000000000000";
-    unsigned char digest[32];
-    if (!settings_managed_record(options.url, 'P')) return -1;
-    for (unsigned i = 0; i < 16; ++i)
-        path[sizeof(path)-17+i] = (char)options.url[sizeof("pfs:/PP.NEXUS.P")-1+i];
-    return read_title_state(path, digest, sizeof(digest));
-}
-
 static int settings_set_command(const char *action, const char *argument)
 {
     char command[176];

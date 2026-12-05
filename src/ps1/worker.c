@@ -108,11 +108,50 @@ static int card_preference(struct nx_ps1_request *request)
     snprintf(name,sizeof(name),"card-%016llx",(unsigned long long)request->id);
     status=read_state(name,&data,&bytes,6);
     if(!status) {
-        if(bytes!=5||memcmp(data,"NXPV",4)||data[4]>NX_PS1_CARD_SHARED)status=-1;
+        if(bytes!=5||memcmp(data,"NXPV",4)||data[4]>NX_PS1_CARD_MODE_MAX)status=-1;
         else request->card_mode=data[4];
     }
     free(data);
     return status;
+}
+
+static void set_state_name(char name[32], uint64_t id)
+{
+    snprintf(name,32,"set-%016llx",(unsigned long long)id);
+}
+
+static int read_card_choice(const char *name)
+{
+    unsigned char *data=NULL;size_t bytes=0;int status=read_state(name,&data,&bytes,6);
+    int choice=NX_PS1_CHOICE_MISSING;
+    if(status<0)choice=-1;
+    if(!status)choice=bytes==5&&!memcmp(data,NX_PS1_CARD_CHOICE_MAGIC,4)&&data[4]<=NX_PS1_USE_PHYSICAL?data[4]:-1;
+    free(data);return choice;
+}
+
+static int apply_card_choice(struct nx_ps1_request *request, int default_choice)
+{
+    unsigned saved=request->card_mode;
+    request->card_mode &= NX_PS1_CARD_SHARED;
+#if defined(NX_PS1_PHYSICAL_CARD_RUNTIME) && NX_PS1_PHYSICAL_CARD_RUNTIME == 3
+    {
+        char name[48];int choice;
+        snprintf(name,sizeof(name),NX_PS1_CARD_CHOICE_PREFIX "%016llx",(unsigned long long)request->id);
+        choice=read_card_choice(name);
+        if(choice<0)return -1;
+        if(choice==NX_PS1_CHOICE_MISSING) {
+            if(saved & NX_PS1_CARD_PHYSICAL_WRITE)choice=NX_PS1_USE_PHYSICAL;
+            else if(saved & NX_PS1_CARD_PHYSICAL_READ)choice=NX_PS1_USE_VIRTUAL;
+            else choice=NX_PS1_USE_DEFAULT;
+        }
+        if(choice==NX_PS1_USE_DEFAULT)choice=default_choice;
+        if(choice==NX_PS1_USE_PHYSICAL)request->card_mode |= NX_PS1_CARD_PHYSICAL_WRITE;
+    }
+#else
+    (void)saved;
+    (void)default_choice;
+#endif
+    return 0;
 }
 static int per_game_card_found(void *context,const char *path,const struct nx_exfat_file *file)
 {
@@ -141,7 +180,7 @@ static int refresh(struct nx_exfat *volume)
     struct nx_refresh_rows rows={0};
     struct nx_ps1_catalog c={0},saved={0};struct scan scan;unsigned char marker[16]={0},available[NX_PS1_RECORDS]={0};
     unsigned char *previous=NULL,*encoded=NULL;size_t previous_bytes=0,bytes=0;
-    unsigned pass,i,published,art_count;int initial,status,result=-1,enabled,firmware,shared_cards;char *error=NULL;sqlite *db=NULL;struct stat st;
+    unsigned pass,i,published,art_count;int initial,status,result=-1,enabled,firmware,shared_cards,default_choice;char *error=NULL;sqlite *db=NULL;struct stat st;
     nx_ps1_marker(volume,marker);stage="saved PS1 catalog";
     status=catalog_load(&saved);initial=status==1;
     c=saved;c.records=NULL;c.count=0;
@@ -167,6 +206,7 @@ static int refresh(struct nx_exfat *volume)
     if(reconcile_retired(&c,&saved))goto end;
     c.generation++;enabled=runtime_enabled();firmware=nx_ps1_firmware(volume)==0;
     shared_cards=enabled&&firmware&&!nx_ps1_shared_cards(volume);
+    default_choice=read_card_choice(NX_PS1_CARD_DEFAULT_NAME);
     for(i=0;enabled&&i<c.count;++i) {
         struct nx_ps1_group group;
         if(nx_ps1_group_find(&c,i,&group)&&group.member[0]==i){
@@ -182,6 +222,7 @@ static int refresh(struct nx_exfat *volume)
             status=card_preference(&request);
             if(status<0)continue;
             if(status==1&&shared_cards&&shared_card_default(volume,&request))goto end;
+            if(apply_card_choice(&request,default_choice))continue;
             available[i]=request.card_mode==NX_PS1_CARD_SHARED?shared_cards:!nx_ps1_cards(volume,&request);
         }
     }
@@ -231,6 +272,8 @@ static int launch(struct nx_exfat *volume,const char *uri,unsigned disc,int prep
        !nx_ps1_uri_id(uri,&id)||catalog_load(&c)||!nx_ps1_catalog_select(&c,id,c.generation,&request)||
        card_preference(&request)<0)goto end;
     for(i=0;i<c.count;++i)if(c.records[i].id==id)break;
+    if(i==c.count)goto end;
+    if(apply_card_choice(&request,read_card_choice(NX_PS1_CARD_DEFAULT_NAME)))goto end;
     if(i<c.count&&nx_ps1_group_find(&c,i,&group)&&i==group.member[0]){
         unsigned mode=request.card_mode;
         unsigned slot=disc?disc-1:0;
@@ -238,7 +281,7 @@ static int launch(struct nx_exfat *volume,const char *uri,unsigned disc,int prep
         request.id=id;request.card_mode=mode;grouped=1;
     }else if(disc||prepare)goto end;
     if(nx_ps1_resolve(volume,&request)||nx_ps1_dependencies(volume,&request))goto end;
-    snprintf(assignment,sizeof(assignment),"set-%016llx",(unsigned long long)id);
+    set_state_name(assignment,id);
     status=read_state(assignment,&digest,&bytes,sizeof(request.set_sha256));
     if(status<0)goto end;
     if(grouped&&(status!=0||disc||prepare)){

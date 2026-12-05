@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include "movie_bundle.h"
 
 typedef int (*native)(void *, int *);
 struct entry { const char *name; native call; };
@@ -17,12 +18,18 @@ extern struct entry FuncTable[9] __attribute__((alias("movie_natives")));
 static void *stock;
 static void (*stock_exit)(void);
 static native clear_list, add, play, list_count;
+static native time_start, time_sync;
+static void *time_owner;
+static int time_seconds;
 static unsigned capacity, entries;
 static unsigned *slots;
 extern int amx_GetAddr(void *, int, int **);
 extern int amx_StrLen(const int *, int *);
 extern int amx_GetString(char *, const int *);
 extern int nx_movie_collection_run(unsigned slot);
+extern int nx_movie_collection_duration(unsigned slot);
+extern int nx_movie_collection_size(unsigned slot, uint64_t *bytes);
+extern int nx_movie_collection_play(unsigned slot, void *stock, native play, void *amx, int *args);
 
 static unsigned managed_slot(void *amx, int arg)
 {
@@ -32,8 +39,11 @@ static unsigned managed_slot(void *amx, int arg)
     if (amx_GetAddr(amx, arg, &cells) || amx_StrLen(cells, &length) ||
         length <= 0 || (unsigned)length >= sizeof(uri) || amx_GetString(uri, cells))
         return 0;
-    if (strncmp(uri, prefix, strlen(prefix))) return 0;
+    if (!strcmp(uri, NX_MOVIE_SAMPLE_URI)) return NX_MOVIE_SAMPLE_SLOT;
+    int scanned = !strncmp(uri, NX_MOVIE_ENTRY_URI "/nxv-", sizeof(NX_MOVIE_ENTRY_URI "/nxv-")-1);
+    if (!scanned && strncmp(uri, prefix, strlen(prefix))) return 0;
     const char *name = strrchr(uri, '/');
+    if (scanned && name != uri+strlen(NX_MOVIE_ENTRY_URI)) return 0;
     if (!name || strlen(name) != 17 || strncmp(name, "/nxv-", 5) || strcmp(name+13, ".psm"))
         return 0;
     unsigned slot = 0;
@@ -42,7 +52,7 @@ static unsigned managed_slot(void *amx, int arg)
         if (c < '0' || c > '9') return 0;
         slot = slot*10 + c-'0';
     }
-    return slot;
+    return scanned && slot ? slot | NX_MOVIE_SCAN_FLAG : slot;
 }
 
 static int movie_clear(void *amx, int *args)
@@ -74,8 +84,49 @@ static int movie_play(void *amx, int *args)
 {
     unsigned index = (unsigned)args[1];
     if (index < entries && slots[index])
-        return nx_movie_collection_run(slots[index]);
+        return nx_movie_collection_play(slots[index], stock, play, amx, args);
     return play(amx, args);
+}
+
+static int movie_time_start(void *amx, int *args)
+{
+    unsigned slot=managed_slot(amx,args[1]);
+    time_owner=slot ? amx : NULL;
+    if (!slot) return time_start(amx,args);
+    time_seconds=nx_movie_collection_duration(slot);
+    return time_seconds<0 ? -1 : 1;
+}
+
+/* The signed Information script passes this format to sprintf. A literal
+   value also handles sources larger than the stock signed 32-bit stat cell. */
+void nexusMovieInfoSize(void *amx, int uri, int output, int capacity)
+{
+    unsigned slot=managed_slot(amx,uri);
+    int *cells;
+    if (!slot || capacity<24 || amx_GetAddr(amx,output,&cells)) return;
+    uint64_t bytes;
+    char label[24]="Unavailable";
+    if (!nx_movie_collection_size(slot,&bytes))
+        snprintf(label,sizeof(label),"%llu B",(unsigned long long)bytes);
+    for (unsigned i=0;;i++) {
+        unsigned shift=24-8*(i%4);
+        if (!(i%4)) cells[i/4]=0;
+        cells[i/4]|=(unsigned)(unsigned char)label[i]<<shift;
+        if (!label[i]) break;
+    }
+}
+
+static int movie_time_sync(void *amx, int *args)
+{
+    if (time_owner!=amx) return time_sync(amx,args);
+    time_owner=NULL;
+    int *hours,*minutes,*seconds;
+    if (time_seconds<0 || args[0]!=12 || amx_GetAddr(amx,args[1],&hours) ||
+        amx_GetAddr(amx,args[2],&minutes) || amx_GetAddr(amx,args[3],&seconds)) return -1;
+    *hours=time_seconds/3600;
+    *minutes=time_seconds/60%60;
+    *seconds=time_seconds%60;
+    return 1;
 }
 
 void Init(void)
@@ -100,6 +151,12 @@ void Init(void)
         } else if (!strcmp(table[i].name, "moviePlay")) {
             play = table[i].call;
             movie_natives[i].call = movie_play;
+        } else if (!strcmp(table[i].name, "movieGetTimeStart")) {
+            time_start=table[i].call;
+            movie_natives[i].call=movie_time_start;
+        } else if (!strcmp(table[i].name, "movieGetTimeSync")) {
+            time_sync=table[i].call;
+            movie_natives[i].call=movie_time_sync;
         }
     }
     init();
@@ -115,4 +172,5 @@ void Exit(void)
     entries = capacity = 0;
     stock = NULL;
     stock_exit = NULL;
+    time_owner = NULL;
 }

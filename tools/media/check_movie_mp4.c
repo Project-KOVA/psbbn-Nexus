@@ -5,6 +5,7 @@
 #include "nexus_exfat.h"
 #include "nexus_layout.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -17,7 +18,7 @@ struct source {
 
 struct result {
     FILE *video, *pcm;
-    int frames, samples, stop_after;
+    int frames, samples, stop_after, width, height;
     int64_t video_pts, audio_pts;
 };
 
@@ -46,7 +47,7 @@ static int video(void *context, int64_t pts, int w, int h,
                  const uint8_t *const planes[3], const int stride[3])
 {
     struct result *out = context;
-    if (w != 320 || h != 240 || (out->frames && pts <= out->video_pts)) return -1;
+    if (w != out->width || h != out->height || (out->frames && pts <= out->video_pts)) return -1;
     for (int p = 0; p < 3; ++p) {
         size_t width = p ? w/2 : w;
         int height = p ? h/2 : h;
@@ -76,9 +77,14 @@ static int stopped(void *context)
 
 int main(int argc, char **argv)
 {
-    if (argc != 5) return 2;
+    if (argc != 5 && argc != 7 && argc != 9) return 2;
+    int expected_frames = argc >= 7 ? atoi(argv[5]) : 240;
+    int expected_samples = argc >= 7 ? atoi(argv[6]) : 384000;
+    int width = argc == 9 ? atoi(argv[7]) : 320;
+    int height = argc == 9 ? atoi(argv[8]) : 240;
+    if (expected_frames <= 0 || expected_samples <= 0 || width <= 0 || height <= 0) return 2;
     struct source source = {.path=argv[2]};
-    struct result result = {0};
+    struct result result = {.width=width, .height=height};
     struct stat info;
     struct nx_hybrid_layout layout;
     FILE *file = fopen(argv[1], "rb");
@@ -97,12 +103,13 @@ int main(int argc, char **argv)
     if (!result.video || nx_movie_mp4_play(&movie, &output) != 1 || result.frames != 3)
         return 1;
     fclose(result.video);
-    result = (struct result){.video=fopen(argv[3], "wb"), .pcm=fopen(argv[4], "wb")};
+    result = (struct result){.video=fopen(argv[3], "wb"), .pcm=fopen(argv[4], "wb"), .width=width, .height=height};
     nx_exfat_cursor_init(&source.cursor, &source.file);
     if (!result.video || !result.pcm) return 1;
     int err = nx_movie_mp4_play(&movie, &output);
     printf("decode=%d frames=%d stereo_samples=%d last_video_us=%lld last_audio_us=%lld\n",
            err, result.frames, result.samples, (long long)result.video_pts, (long long)result.audio_pts);
     return fclose(result.video) || fclose(result.pcm) || fclose(file) || err ||
-           result.frames != 240 || result.samples < 384000 || result.samples >= 385024;
+           result.frames != expected_frames || result.samples < expected_samples ||
+           result.samples - expected_samples >= 1024;
 }

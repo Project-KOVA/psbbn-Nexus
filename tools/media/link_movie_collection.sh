@@ -3,6 +3,8 @@
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 out="$root/build/movie-collection-v01"
+dest=${1:-"$out"}
+mkdir -p "$dest"
 cache="$root/build/music-fast-sony-v01/kit-cache/data/docker/volumes/nexus-open-bn-v01/_data"
 kit="$cache/docker/kit/rootfs/usr"
 codec="$out/codecs-ee"
@@ -22,7 +24,7 @@ sed '/^typedef .* __[su]128 __attribute__((mode(TI)));$/d' \
     "$kit/src/linux-2.2.1_ps2/include/asm-mips/types.h" >"$work/asm/types.h"
 printf '#define NX_NR_FSTAT64 4215\n#define NX_BLKGETSIZE 0x20001260U\n#define NX_BLKGETSIZE64 0x40041272U\n' >"$work/nexus_abi_numbers.h"
 cd "$work"
-for unit in media/movie_mp4.c media/movie_collection.c media/movie_collection_output.c media/music_map.c \
+for unit in media/movie_mp4.c media/movie_probe.c media/movie_collection.c media/movie_collection_output.c media/music_map.c \
     discovery/exfat.c discovery/block.c discovery/layout.c discovery/catalog.c \
     discovery/old_linux_io.c discovery/old_linux_block.c discovery/old_linux_syscall.S; do
     mipsel-linux-gnu-gcc -std=gnu11 -O2 -fgnu89-inline -fno-stack-protector \
@@ -31,7 +33,7 @@ for unit in media/movie_mp4.c media/movie_collection.c media/movie_collection_ou
         -I"$root/src/media" -I"$root/vendor/minimp3" -I"$codec/include" \
         -isystem "$work/sysinclude" -c "$root/src/$unit"
 done
-printf '{ global: Init; Exit; FuncTable; local: *; };\n' >exports
+printf '{ global: Init; Exit; FuncTable; nexusMovieInfoSize; local: *; };\n' >exports
 rt="$out/compiler-rt-18.1.8.src.tar.xz"
 printf '%s  %s\n' e054e99a9c9240720616e927cb52363abbc8b4f1ef0286bad3df79ec8fdf892f "$rt" | sha256sum -c -
 tar -xJf "$rt" compiler-rt-18.1.8.src/lib/builtins compiler-rt-18.1.8.src/LICENSE.TXT
@@ -45,13 +47,13 @@ for unit in ashldi3 ashrdi3 lshrdi3 divdi3 moddi3 udivdi3 umoddi3 udivmoddi4 \
         "compiler-rt-18.1.8.src/lib/builtins/$unit.c" -o "arithmetic/$unit.o"
 done
 mipsel-linux-gnu-ar rcs ee-libgcc.a arithmetic/*.o
-cp compiler-rt-18.1.8.src/LICENSE.TXT "$out/compiler-rt-LICENSE.txt"
+cp compiler-rt-18.1.8.src/LICENSE.TXT "$dest/compiler-rt-LICENSE.txt"
 mipsel-linux-gnu-gcc -shared -nostdlib -Wl,--gc-sections,--hash-style=sysv,--version-script=exports,--wrap=posix_memalign \
-    -o "$out/nexus-movie.so" ./*.o -L"$codec/lib" -lavformat -lavcodec -lavutil \
+    -o "$dest/nexus-movie.so" ./*.o -L"$codec/lib" -lavformat -lavcodec -lavutil \
     "$lib/libdl-2.2.2.so" "$lib/libm-2.2.2.so" "$lib/libpthread-0.9.so" "$lib/libc-2.2.2.so" "$lib/ld-2.2.2.so" ee-libgcc.a
-mipsel-linux-gnu-strip --strip-unneeded "$out/nexus-movie.so"
-mipsel-linux-gnu-readelf -W -d -A --dyn-syms "$out/nexus-movie.so" >"$out/target-module.txt"
-python3 - "$out/target-module.txt" <<'PY'
+mipsel-linux-gnu-strip --strip-unneeded "$dest/nexus-movie.so"
+mipsel-linux-gnu-readelf -W -d -A --dyn-syms "$dest/nexus-movie.so" >"$dest/target-module.txt"
+python3 - "$dest/target-module.txt" <<'PY'
 from pathlib import Path
 import struct, sys
 text = Path(sys.argv[1]).read_text()

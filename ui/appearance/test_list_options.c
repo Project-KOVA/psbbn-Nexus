@@ -20,6 +20,9 @@ static int jacket_exists;
 static int decoder_status;
 static char decoded_uri[80];
 static int registered_title, popup_flags[20], writes, fail_rename, saved_bytes, io_offset;
+static int ps1_snapshot_capable, ps1_group = 2;
+static const char mock_ps1_choice[] = "/opt0/bn/nexus/library/ps1/choice-000000000000000a";
+static int ps1_choice = -1, ps1_default_choice = -1;
 static unsigned char saved_record[13], temp_record[14], default_record[6], card_record[6], ps2_logo_record[6];
 static int ps2_logo_bytes;
 static int default_bytes, card_bytes;
@@ -76,7 +79,17 @@ int collection_settings_syscall(unsigned call, uintptr_t a, uintptr_t b, uintptr
         return jacket_exists ? 0 : -2;
     case 4005:
         if (!strcmp(path, favorites_path)) return -2;
-        if (!strcmp(path,"/opt0/bn/nexus/library/ps1/group-000000000000000a")) return 11;
+        if (!strcmp(path,"/opt0/bn/nexus/library/ps1/group-000000000000000a")) return ps1_group ? 11 : -2;
+        if (!strcmp(path,"/opt0/bn/nexus/library/ps1/capabilities")) return ps1_snapshot_capable ? 12 : -2;
+        if (!strcmp(path, mock_ps1_choice)) return ps1_choice < 0 ? -2 : 13;
+        if (!strcmp(path, settings_ps1_default_path)) return ps1_default_choice < 0 ? -2 : 14;
+        if ((!strncmp(path, mock_ps1_choice, sizeof(mock_ps1_choice)-1) && path[sizeof(mock_ps1_choice)-1] == '.') ||
+            (!strncmp(path, settings_ps1_default_path, sizeof(settings_ps1_default_path)-1) &&
+             path[sizeof(settings_ps1_default_path)-1] == '.')) {
+            assert(b == 0x501 && c == 0600);
+            io_offset = 0;
+            return 4;
+        }
         if (!strcmp(path,"/opt0/bn/nexus/library/ps1/card-000000000000000a")) {
             assert(!b);
             io_offset = 0;
@@ -126,7 +139,22 @@ int collection_settings_syscall(unsigned call, uintptr_t a, uintptr_t b, uintptr
         assert(b == 0x501 && c == 0600);
         return 4;
     case 4003: {
-        if (a == 11) { assert(c == 1); *(unsigned char *)b = 2; return 1; }
+        if (a == 11) { assert(c == 1); *(unsigned char *)b = ps1_group; return 1; }
+        if (a == 12) {
+            if (c == 1) return 0;
+            assert(c == 71);
+            memcpy((void *)b, "NXP6\n", 5);
+            memset((char *)b + 5, 'a', 64);
+            ((char *)b)[69] = '\n';
+            return 70;
+        }
+        if (a == 13 || a == 14) {
+            if (c == 1) return 0;
+            assert(c == 6);
+            memcpy((void *)b, "NXPC", 4);
+            ((char *)b)[4] = a == 13 ? ps1_choice : ps1_default_choice;
+            return 5;
+        }
         if (a == 10) {
             struct nx_ps1_set_choice reply = {.uri="pfs:/PP.NEXUS.P000000000000000a",
                 .count=2, .member={"Disc 1", "Disc 2"}};
@@ -173,6 +201,10 @@ int collection_settings_syscall(unsigned call, uintptr_t a, uintptr_t b, uintptr
             assert(io_offset == 5);
             memcpy(ps2_logo_record, temp_record, io_offset);
             ps2_logo_bytes = io_offset;
+        } else if (!strcmp((const char *)b, mock_ps1_choice) || !strcmp((const char *)b, settings_ps1_default_path)) {
+            assert(io_offset == 5 && !memcmp(temp_record, "NXPC", 4));
+            if (!strcmp((const char *)b, mock_ps1_choice)) ps1_choice = temp_record[4];
+            else ps1_default_choice = temp_record[4];
         } else {
             assert(io_offset <= (int)sizeof(saved_record));
             memcpy(saved_record, temp_record, io_offset);
@@ -666,6 +698,8 @@ static void check_ps1_settings_pad(int list)
     memcpy(saved_record, "NXPV", 4);
     saved_record[4] = previous_card;
     saved_bytes = 5;
+    ps1_choice = ps1_default_choice = -1;
+    ps1_snapshot_capable = 1;
     accent_link = "../accents/green";
     assert(options_bind(view.catalog_count,4096,cells+1024));
     assert(settings_open(main_amx,CONFIRM,1,4096,cells+1024));
@@ -673,17 +707,47 @@ static void check_ps1_settings_pad(int list)
     assert(settings.stock_root && settings.stock_focus && settings.accent == 3);
     assert(focus_texture[settings.stock_focus] == (51 ^ (int)0x89f974c3));
     int checked, disabled;
-    assert(!strcmp(settings_row_name(0, &checked, &disabled), "Shared PS1 Pair") && checked == !list && !disabled);
+    assert(settings.ps1_default_choice == NX_PS1_USE_VIRTUAL);
+    assert(!strcmp(settings_row_name(0, &checked, &disabled), "Use Default (Virtual)") && checked && !disabled);
     assert(!strcmp(settings_row_name(PS1_DISC_ASSIGNMENT_ROW, &checked, &disabled), "Disc Assignment"));
-    if (list) {
+    const char *vmc_notice = list ? "Using this game's saved cards" : "Using Shared PS1 VMC Pair";
+    assert(!strcmp(settings_notice(), vmc_notice));
+    assert(settings.disc_count == 2 && settings_row_count() == 4);
+    assert(!strcmp(settings_row_name(NX_PS1_USE_PHYSICAL, &checked, &disabled), "Physical Memory Card") &&
+           !checked && !disabled);
+    assert(settings_ps1_title_choice(settings.path, previous_card | NX_PS1_CARD_PHYSICAL_READ) == NX_PS1_USE_VIRTUAL);
+    assert(settings_ps1_title_choice(settings.path, previous_card | NX_PS1_CARD_PHYSICAL_WRITE) == NX_PS1_USE_PHYSICAL);
+    assert(settings_save_ps1_choice(settings_ps1_default_path, NX_PS1_USE_PHYSICAL));
+    settings.ps1_default_choice = settings_ps1_default_card();
+    assert(!strcmp(settings_row_name(0, &checked, &disabled), "Use Default (Physical)") && checked);
+    const char *physical_notice = list ? "Slot 1 physical. Slot 2 game's VMC." : "Slot 1 physical. Slot 2 shared VMC.";
+    assert(!strcmp(settings_notice(), physical_notice));
+    for (int choice = NX_PS1_USE_VIRTUAL; choice <= NX_PS1_USE_PHYSICAL; ++choice) {
+        settings.cursor = choice;
         settings.buttons = 0;
         settings_frame(main_amx, CONFIRM, 4096, cells+1024);
-        assert(saved_bytes == 5 && !memcmp(saved_record, "NXPV\1", 5));
+        assert(ps1_choice == choice && settings_ps1_title_choice(settings.path, settings.ps1_card) == choice);
+        assert(!strcmp(settings_notice(), choice == NX_PS1_USE_VIRTUAL ? vmc_notice : physical_notice));
+        assert(saved_record[4] == previous_card);
     }
+    ps1_snapshot_capable = 0;
+    settings.ps1_physical_available = settings_ps1_physical_available();
+    assert(settings_ps1_default_card() == NX_PS1_USE_VIRTUAL);
+    int writes_before = writes;
+    settings.cursor = NX_PS1_USE_PHYSICAL;
+    settings.buttons = 0;
+    settings_frame(main_amx, CONFIRM, 4096, cells+1024);
+    assert(writes == writes_before && settings.ps1_card == previous_card &&
+           saved_bytes == 5 && saved_record[4] == previous_card);
+    settings.cursor = NX_PS1_USE_DEFAULT;
+    settings.ps1_default_choice = settings_ps1_default_card();
+    settings.buttons = 0;
+    settings_frame(main_amx, CONFIRM, 4096, cells+1024);
+    assert(ps1_choice == NX_PS1_USE_DEFAULT && !strcmp(settings_notice(), vmc_notice));
     int *popup = popup_amx, *menu = menu_amx;
     for (int page = 0; page < 3; ++page) {
         int rows = settings_row_count();
-        assert(rows == (page == 1 ? 5 : 2));
+        assert(rows == (page == 1 ? 5 : 4));
         popup[1] = settings.stock_root;
         collection_attach(popup, (int[]){16, 802, 408, 424, 156});
         for (int row = 0; row < rows; ++row) stock_item(popup,802,row,665+row);
@@ -703,7 +767,10 @@ static void check_ps1_settings_pad(int list)
         menu[1] = 801;
         assert(settings_popup_pad(menu_amx,pad));
         if (page == 0) assert(settings.page == SETTINGS_PS1_DISCS && disc_choice.count == 2);
-        if (page == 1) assert(settings.page == SETTINGS_PS1_CARD && settings.cursor == PS1_DISC_ASSIGNMENT_ROW);
+        if (page == 1) {
+            assert(settings.page == SETTINGS_PS1_CARD && settings.cursor == PS1_DISC_ASSIGNMENT_ROW);
+            assert(!strcmp(settings_notice(), vmc_notice));
+        }
     }
     assert(!settings.page && visible[stock_popup]);
     settings.release = 0;
@@ -1115,7 +1182,7 @@ static void test_navigator_accents(int *header, int *amx)
     accent_link = 0;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     int *memory=mmap(0,4096,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_32BIT,-1,0);
     assert(memory != MAP_FAILED && (uintptr_t)memory <= UINT32_MAX);
@@ -1126,6 +1193,18 @@ int main(void)
     ((int *)main_amx)[0]=((int *)popup_amx)[0]=(int)(uintptr_t)memory;
     ((int *)menu_amx)[0]=((int *)other_amx)[0]=(int)(uintptr_t)general;
     ((int *)main_amx)[1]=77;((int *)popup_amx)[1]=800;((int *)menu_amx)[1]=801;((int *)other_amx)[1]=900;
+#if NEXUS_PS1_PREVIEW
+    if (argc == 2 && !strcmp(argv[1], "--ps1-card-settings")) {
+        check_ps1_settings_pad(0);
+        check_ps1_settings_pad(1);
+        munmap(memory, 4096);
+        puts("PS1 card settings passed in Carousel and List.");
+        return 0;
+    }
+#else
+    (void)argv;
+#endif
+    assert(argc == 1);
     initialize();open_options();
     collection_position(main_amx,(int[]){20,10,0,0,0,0});
     assert(camera_writes==0);

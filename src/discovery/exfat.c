@@ -308,6 +308,8 @@ static int walk_directory(struct nx_exfat *v,const struct nx_exfat_file *dir,con
         memset(&file,0,sizeof(file));file.cluster=le32(set+52);file.length=le64(set+56);file.valid_length=le64(set+40);
         file.contiguous=(set[33]&2)!=0;file.directory=(le16(set+4)&16)!=0;
         file.modified_token=((uint64_t)le32(set+12)<<16)|((uint64_t)set[21]<<8)|set[23];
+        file.created_datetime=le32(set+8);
+        file.created_10ms=set[20];
         if(file.length>(uint64_t)v->clusters*v->cluster_bytes||file.valid_length>file.length||
            (file.length&&!cluster_valid(v,file.cluster))||(!file.length&&(file.cluster||file.contiguous))||
            (file.contiguous&&((file.length+v->cluster_bytes-1)/v->cluster_bytes>v->clusters-(file.cluster-2u))))return NX_EX_BAD;

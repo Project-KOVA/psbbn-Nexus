@@ -70,10 +70,18 @@ static int clear_incomplete(void)
 static int runtime_enabled(void)
 {
     unsigned char *data=NULL;size_t bytes=0;int result;
+    const char *version = "NXP1\n";
+#if defined(NX_PS1_PHYSICAL_CARD_RUNTIME) && NX_PS1_PHYSICAL_CARD_RUNTIME == 3
+    version = "NXP6\n";
+#elif defined(NX_PS1_PHYSICAL_CARD_RUNTIME) && NX_PS1_PHYSICAL_CARD_RUNTIME == 2
+    version = "NXP5\n";
+#elif defined(NX_PS1_PHYSICAL_CARD_RUNTIME) && NX_PS1_PHYSICAL_CARD_RUNTIME == 1
+    version = "NXP4\n";
+#endif
     /* A checked stage supplies this receipt only with the matching native app.
      * No receipt => visible rows, disabled launch. It is not a runtime ELF hash
      * readback and does not establish physical compatibility. */
     result=read_state("capabilities",&data,&bytes,80);
-    if(!result)result=bytes!=70||memcmp(data,"NXP1\n",5)||memcmp(data+5,NX_PS1_EXPECTED_CORE,64)||data[69]!='\n';
+    if(!result)result=bytes!=70||memcmp(data,version,5)||memcmp(data+5,NX_PS1_EXPECTED_CORE,64)||data[69]!='\n';
     free(data);return result==0;
 }

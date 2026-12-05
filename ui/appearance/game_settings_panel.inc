@@ -4,7 +4,7 @@
 /* Shared settings panel. Carousel keeps the signed Options menu alive below it. */
 enum { SETTINGS_CLOSED, SETTINGS_MAIN, SETTINGS_CORE, SETTINGS_DISPLAY, SETTINGS_COMPAT, SETTINGS_UNAVAILABLE, SETTINGS_CARD, SETTINGS_LOGO, SETTINGS_PS1_CARD, SETTINGS_PS1_DISCS, SETTINGS_LAUNCH_DISC };
 static int collection_boot_disc(void *amx,const int *uri,unsigned disc);
-enum { SETTINGS_MAX_ROWS = 7, SETTINGS_LOGO_ROW = 5, PS1_DISC_ASSIGNMENT_ROW = 1 };
+enum { SETTINGS_MAX_ROWS = 7, SETTINGS_LOGO_ROW = 5, PS1_DISC_ASSIGNMENT_ROW = 3 };
 enum { SETTINGS_TITLE_MS = 140, SETTINGS_ROWS_MS = 120 };
 enum { APPEARANCE_SET_COLOR = 0xa00600, APPEARANCE_ANIM_COLOR = 0xa00610 };
 static struct {
@@ -21,7 +21,8 @@ static struct {
     char path[SETTINGS_PATH_BYTES];
     struct game_preferences value;
     const char *status;
-    int opl_available, default_core, default_card, save_pending, ps1_card;
+    int opl_available, default_core, default_card, save_pending;
+    int ps1_card, ps1_choice, ps1_default_choice, ps1_physical_available;
 } settings;
 
 static const char *const settings_video[] = {
@@ -125,7 +126,7 @@ static int settings_game_row_count(void)
     if (settings.page == SETTINGS_COMPAT)
         return 1 + (settings_uses_opl() ? sizeof(opl_modes) / sizeof(*opl_modes) :
                     sizeof(settings_modes) / sizeof(*settings_modes));
-    static const unsigned char counts[] = {0, 4, 3, SETTINGS_DISPLAY_COUNT, 0, 0, 3, 3, 2};
+    static const unsigned char counts[] = {0, 4, 3, SETTINGS_DISPLAY_COUNT, 0, 0, 3, 3, 4};
     return counts[settings.page] + 3 * (settings.page == SETTINGS_MAIN && settings.opl_available);
 }
 
@@ -364,8 +365,15 @@ static const char *settings_row_name(int i, int *checked, int *disabled)
         return logo_names[i];
     case SETTINGS_PS1_CARD:
         if (i == PS1_DISC_ASSIGNMENT_ROW) return "Disc Assignment";
-        *checked = settings.ps1_card == NX_PS1_CARD_SHARED;
-        return "Shared PS1 Pair";
+        *checked = settings.ps1_choice == i;
+        if (i == NX_PS1_USE_PHYSICAL) {
+            *disabled = !settings.ps1_physical_available;
+            if (*disabled) *checked = 0;
+            return *disabled ? "Physical Card (Unavailable)" : "Physical Memory Card";
+        }
+        if (i == NX_PS1_USE_DEFAULT)
+            return settings.ps1_default_choice == NX_PS1_USE_PHYSICAL ? "Use Default (Physical)" : "Use Default (Virtual)";
+        return "Virtual Memory Card";
     case SETTINGS_PS1_DISCS:
         return settings_set_row(i, checked, disabled);
     default:
@@ -411,10 +419,23 @@ static void settings_destroy_stock_page(void *amx)
     settings.stock_focus_target = settings.stock_focus_pending = 0;
 }
 
+static const char *settings_notice(void)
+{
+    if (settings.save_pending) return "Saving settings...";
+    if (settings.status) return settings.status;
+    if (settings.page != SETTINGS_PS1_CARD) return 0;
+    if (settings.ps1_card < 0 || settings.ps1_choice < 0) return "Saved card choice could not be read";
+    int choice = settings.ps1_choice == NX_PS1_USE_DEFAULT ? settings.ps1_default_choice : settings.ps1_choice;
+    if (settings.ps1_physical_available && choice == NX_PS1_USE_PHYSICAL)
+        return settings.ps1_card & NX_PS1_CARD_SHARED ?
+            "Slot 1 physical. Slot 2 shared VMC." : "Slot 1 physical. Slot 2 game's VMC.";
+    return settings.ps1_card & NX_PS1_CARD_SHARED ? "Using Shared PS1 VMC Pair" : "Using this game's saved cards";
+}
+
 static void settings_render(void *amx, int offset, int *buffer)
 {
     int count = settings_row_count();
-    const char *status = settings.save_pending ? "Saving settings..." : settings.status;
+    const char *status = settings_notice();
     if (settings_stock_enabled()) {
         if (settings.stock_page != settings.page) {
             settings_focus(amx, 0);
@@ -522,7 +543,10 @@ static int settings_open_panel(void *amx, unsigned held, int carousel, int offse
     } else if (ps1) {
         settings.page = SETTINGS_PS1_CARD;
         settings.ps1_card = settings_ps1_card_load(settings.path);
-        if (settings.ps1_card < 0) settings.status = "Saved card choice could not be read";
+        settings.ps1_choice = settings_ps1_title_choice(settings.path, settings.ps1_card);
+        settings.ps1_default_choice = settings_ps1_default_card();
+        settings.disc_count = settings_group_count();
+        settings.ps1_physical_available = settings_ps1_physical_available();
     } else if (!supported) {
         settings.page = SETTINGS_UNAVAILABLE;
         settings.status = "Unavailable for this entry";
@@ -653,18 +677,14 @@ static void settings_frame(void *amx, unsigned held, int offset, int *buffer)
         settings_set_list(0);
         settings.cursor = disc_choice.active ? 1 : 0;
     } else if (settings.page == SETTINGS_PS1_CARD) {
-        if (settings.ps1_card != NX_PS1_CARD_SHARED && settings_has_disc_set() != 0) {
-            settings.status = settings.disc_count ? "Select Automatic disc set before changing cards" :
-                "Select Single disc before changing cards";
-        } else if (guest_call(0x911ba0, "/opt0/bn/nexus/library/ps1/worker shared-card", 0, 0, 0)) {
-            settings.status = "Shared pair unavailable. Check Browse";
-        } else if (settings_use_shared_ps1_pair(settings.path)) {
-            settings.ps1_card = NX_PS1_CARD_SHARED;
+        char path[SETTINGS_PATH_BYTES];
+        if (settings.cursor == NX_PS1_USE_PHYSICAL && !settings.ps1_physical_available) return;
+        settings_ps1_choice_path(settings.path, path);
+        if (settings_save_ps1_choice(path, settings.cursor)) {
+            settings.ps1_choice = settings.cursor;
             settings.stock_page = SETTINGS_CLOSED;
-            settings.status = "Memory card choice saved";
-        } else {
-            settings.status = "Could not save memory card choice";
-        }
+            settings.status = 0;
+        } else settings.status = "Could not save memory card choice";
     } else if (settings.page != SETTINGS_UNAVAILABLE) {
         struct game_preferences updated = settings.value;
         int i = settings.cursor;

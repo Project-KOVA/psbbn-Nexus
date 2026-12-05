@@ -71,6 +71,32 @@ int main(int argc,char **argv)
     assert(!strcmp(prepared.cards[1],NX_PS1_SHARED_DIR "/card1.vmc"));
     assert(!nx_ps1_native_guard(&changed,&prepared) && nx_ps1_native_guard(&r,&prepared));
     longtoken[3]='1';assert(!nx_ps1_token_decode(longtoken,&decoded));
+    for(i=NX_PS1_CARD_PHYSICAL_READ;i<=NX_PS1_CARD_MODE_MAX;++i) {
+        changed=r;changed.card_mode=i;
+        assert(nx_ps1_token_encode(&changed,longtoken) && !strncmp(longtoken,"NXP4|",5));
+        assert(nx_ps1_token_decode(longtoken,&decoded) && nx_ps1_selected_match(&changed,&decoded));
+        assert(nx_ps1_arguments_build(&decoded,&args));
+        actual(&decoded,&prepared);
+        if(i & NX_PS1_CARD_PHYSICAL_WRITE) {
+            assert(args.argc==16 && !args.argv[16] && !strcmp(args.argv[15],"--physical-card0-write"));
+            assert(!strcmp(args.argv[7],"--card0") && !strcmp(args.argv[8],args.cards[0]));
+            assert(!strcmp(args.argv[9],"--card1") && !strcmp(args.argv[10],args.cards[1]));
+        } else {
+            assert(args.argc==14 && !args.argv[14] && !strcmp(args.argv[7],"--physical-card0-readonly"));
+            assert(!strcmp(args.argv[8],"--card1") && !strcmp(args.argv[9],args.cards[1]));
+            strcpy(prepared.cards[0],"/POPS/CARDS/default/card0.vmc");
+        }
+        assert(!nx_ps1_native_guard(&decoded,&prepared));
+        prepared.cards[1][16]='x';assert(nx_ps1_native_guard(&decoded,&prepared));
+        longtoken[3]='2';assert(!nx_ps1_token_decode(longtoken,&decoded));
+        memset(changed.set_sha256,0xab,32);
+        if(i & NX_PS1_CARD_PHYSICAL_WRITE) {
+            assert(nx_ps1_token_encode(&changed,longtoken) && !memcmp(longtoken,"NXP3|",5));
+            assert(nx_ps1_token_decode(longtoken,&decoded) && decoded.card_mode==i);
+            assert(nx_ps1_arguments_build(&decoded,&args) && args.argc==18 && !args.argv[18]);
+            assert(!strcmp(args.argv[15],"--physical-card0-write") && !strcmp(args.argv[16],"--disc-set"));
+        } else assert(!nx_ps1_token_encode(&changed,longtoken) && !nx_ps1_arguments_build(&changed,&args));
+    }
     actual(&r,&prepared);prepared.disc.backend=NP_FILE_BACKEND_USB;assert(nx_ps1_native_guard(&r,&prepared));
     actual(&r,&prepared);prepared.options.disable=0;assert(nx_ps1_native_guard(&r,&prepared));
     changed=r;memset(changed.path+5,'a',57);strcpy(changed.path+62,".VCD");
