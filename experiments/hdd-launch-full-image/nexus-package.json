@@ -1,0 +1,57 @@
+{
+  "format": "nexus-hdd-package",
+  "version": 3,
+  "release": "Nexus third-party HDD launch retry experiment v01",
+  "system": {
+    "name": "nexus-third-party-hdd-launch-retry-experiment-v01-system.img",
+    "bytes": 7516192768,
+    "sha256": "f0582015fe81aadab6d5084204f040534a1b75b2b0c3bc69cb9207958c22bab0",
+    "bodySha256": "4e17cb78bbe2ed39ab3aa45b1366344efa1fa41f712f1dfe0260d1113b19d0c2"
+  },
+  "fresh": {
+    "name": "exfat-metadata.bin",
+    "bytes": 20578304,
+    "sha256": "ab9139d54a12f7fee41cdf7b87f7e2a9222d7de36cc4396f9c07f3622882bded",
+    "diskBytes": 160041885696
+  },
+  "operations": {
+    "fresh": [
+      "hybrid-fresh-v1"
+    ]
+  },
+  "required": {
+    "profile": "third-party-hdd",
+    "legacyDashboards": [
+      "1751812694a9ed6db2aee2ec9af28ff33f66ea0bd1620eb9fc769797201c6560",
+      "69a59064c956da8ad8dc092ab72f49863893a9241a0aa09e3f79da50a4723623",
+      "ab3e3c0456a230eed9bb3e4312b974ba541529d3a9ec07b5715e1c5a7dcb917e",
+      "e363fa88f554e06bdae8499a1c8259667861f54bb7b64fe7ae0fb2ca62dcad5d"
+    ],
+    "components": [
+      {
+        "path": "/bn/modules/movie.so",
+        "action": "install",
+        "permissions": 493,
+        "sha256": "d60cb8774501389900bd82eff33fda87ff6dc270f36546afeff36d1f39ce67bc"
+      },
+      {
+        "path": "/bn/modules/nexus-movie-stock.so",
+        "action": "verify",
+        "permissions": 493,
+        "sha256": "2f245c19f2011887d67fc334de71c590a6510c7689322f6eef656327e019cb83"
+      },
+      {
+        "path": "/bn/nexus/movies/register",
+        "action": "install",
+        "permissions": 493,
+        "sha256": "3880409ec69d6682daf5df49ab4e59f0ea6ab0131807d707a09aceb8dad7953b"
+      },
+      {
+        "path": "/bn/nexus/programs/hardware-profile",
+        "action": "install",
+        "permissions": 420,
+        "sha256": "a2ef2a9c91eb6465e8ead9a0e877e118b2037658fc041d3be1f5dd0ee7adcd0d"
+      }
+    ]
+  }
+}
