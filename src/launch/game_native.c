@@ -67,12 +67,13 @@ static unsigned ee_count(void)
     return count;
 }
 
-static void wait_for_usb(void)
+static void wait_for_volume(unsigned microseconds)
 {
-    if (DelayThread(100000) != 0) {
+    if (DelayThread(microseconds) != 0) {
         /* Keep polling when this boot environment cannot allocate a timer alarm. */
+        unsigned ticks = (unsigned)((uint64_t)microseconds * 18432 / 125);
         unsigned start = ee_count();
-        while (ee_count() - start < 14745600u) {}
+        while (ee_count() - start < ticks) {}
     }
 }
 
@@ -107,7 +108,7 @@ static int open_usb_iso(const char *path)
             wrong_volume = 1;
             close(fd);
         }
-        if (attempt < USB_WAIT_STEPS) wait_for_usb();
+        if (attempt < USB_WAIT_STEPS) wait_for_volume(100000);
     }
 
     int usb0 = probe_root(aliases[0]), usb1 = probe_root(aliases[1]);
@@ -118,9 +119,47 @@ static int open_usb_iso(const char *path)
                           "Could not open the selected USB ISO after IOP restart");
 }
 
+static int open_hdd_iso(const char *path)
+{
+    enum { HDD_WAIT_STEPS = 20, HDD_WAIT_US = 250000 };
+    unsigned attempt = 0;
+    int root;
+
+    for (;;) {
+        int fd = open(path, O_RDONLY);
+        if (fd >= 0) return fd;
+        int error = errno;
+        if (error != ENODEV && error != ENXIO && error != ENOENT) {
+            nx_sonic_native_log("ERROR: HDD ISO open errno %d\n", error);
+            errno = error;
+            return -1;
+        }
+
+        root = probe_root("ata0:");
+        if (root == 0) {
+            /* The volume may have appeared between the open and the root probe. */
+            fd = open(path, O_RDONLY);
+            if (fd >= 0) return fd;
+            error = errno;
+            nx_sonic_native_log("ERROR: HDD volume ready; ISO open errno %d\n", error);
+            errno = error;
+            return -1;
+        }
+        if ((root != -ENODEV && root != -ENXIO && root != -ENOENT) ||
+            attempt == HDD_WAIT_STEPS) {
+            nx_sonic_native_log("ERROR: HDD root %d; ISO open errno %d after %u retries\n",
+                                root, error, attempt);
+            errno = error;
+            return -1;
+        }
+        ++attempt;
+        wait_for_volume(HDD_WAIT_US);
+    }
+}
+
 int nx_game_native_open(const char *path)
 {
-    return target.usb ? open_usb_iso(path) : open(path, O_RDONLY);
+    return target.usb ? open_usb_iso(path) : open_hdd_iso(path);
 }
 
 /* Retain the loader/adapter ABI while replacing its fixed-title implementation. */

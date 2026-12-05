@@ -1,0 +1,15 @@
+{
+  "profile": "third-party internal HDD/SATA",
+  "local_source_commit": "9193c40f62b888f69ae4b6229ebc15d4161b96e3",
+  "baseline_image": "nexus-hitachi-psm-picture-system.img",
+  "baseline_image_sha256": "bce9961d6f4ee6e2bfa7e0bd4db14293f7efe52e5a7b36d68260623dfb0cac6c",
+  "baseline_dashboard_commit": "b45fa94aba281640f39090518448f23444b2804f",
+  "baseline_dashboard_sha256": "ab3e3c0456a230eed9bb3e4312b974ba541529d3a9ec07b5715e1c5a7dcb917e",
+  "baseline_runtime_sha256": "4a8ba6aa93586b3c5b7eb4cf813d6ac3a2e0a81ec33a8260671958f34285a7e0",
+  "baseline_receiver_sha256": "e01dc9bb7bcdbaf2061a503a72d9831bdd78445fdd6c8a856796f7b32fe6f620",
+  "experimental_receiver_sha256": "34e27c42a976bdf3a56733910c5e3f84ccbf1f7fd48023b93415df5bbbe2daec",
+  "toolchain_local_image_id": "29d81481d5c9",
+  "host_retry_cases": 7,
+  "runtime_pfs_readback": true,
+  "physical_test": false
+}
