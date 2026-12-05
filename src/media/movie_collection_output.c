@@ -173,8 +173,10 @@ int nx_movie_collection_size(unsigned slot, uint64_t *bytes)
 }
 
 typedef int (*stock_movie_play)(void *, int *);
+typedef int32_t (*stock_file_seek)(int, int32_t, int);
 static struct {
     struct session *session;
+    stock_file_seek seek;
     char alias[80];
     int fd;
     uint64_t position;
@@ -207,6 +209,7 @@ static int is_psm_fd(int fd)
 static ssize_t psm_read(int fd, void *data, size_t size)
 {
     if (!is_psm_fd(fd)) return read(fd,data,size);
+    if (psm_stream.position>=psm_stream.session->saved.bytes) return 0;
     uint64_t available=psm_stream.session->saved.bytes-psm_stream.position;
     if (size>available) size=(size_t)available;
     size_t done=0;
@@ -224,17 +227,26 @@ static ssize_t psm_read(int fd, void *data, size_t size)
     return done;
 }
 
-static off_t psm_seek(int fd, off_t offset, int origin)
+/* Sony imports the original o32 lseek. The wrapper's off_t uses the
+ * large-file ABI, which passes the offset and origin in different registers. */
+static int32_t psm_seek(int fd, int32_t offset, int origin)
 {
-    if (!is_psm_fd(fd)) return lseek(fd,offset,origin);
+    if (!is_psm_fd(fd)) return psm_stream.seek(fd,offset,origin);
     uint64_t size=psm_stream.session->saved.bytes;
     int64_t pos=offset;
     if (origin==SEEK_CUR) pos+=(int64_t)psm_stream.position;
     else if (origin==SEEK_END) pos+=(int64_t)size;
-    else if (origin!=SEEK_SET) { errno=EINVAL; return -1; }
-    if (pos<0 || (uint64_t)pos>size) { errno=EINVAL; return -1; }
+    /* The stock reader probes the stream with ordinary 32-bit file seeks.
+       A seek past EOF is valid, and a subsequent read must return EOF. */
+    if (pos<0 || pos>INT32_MAX ||
+        (origin!=SEEK_SET && origin!=SEEK_CUR && origin!=SEEK_END)) {
+        fprintf(stderr,"Nexus PSM: invalid seek offset %ld origin %d from %llu\n",
+                (long)offset,origin,(unsigned long long)psm_stream.position);
+        errno=pos>INT32_MAX ? EOVERFLOW : EINVAL;
+        return -1;
+    }
     psm_stream.position=(uint64_t)pos;
-    return pos;
+    return (int32_t)pos;
 }
 
 static int psm_close(int fd)
@@ -259,20 +271,30 @@ int nx_movie_collection_play(unsigned slot, void *stock, stock_movie_play play, 
     if (!nx_movie_psm_supported(&source)) goto done;
     /* File I/O slots in the pinned Sony movie.so. Scope the redirection to
        this call and this exact catalog alias. The stock PSS/IPU code is untouched. */
+    enum { STOCK_SEEK_SLOT = 2 };
     static const struct { size_t offset; const char *symbol; void *hook; } ops[]={
         {0x597cc,"open",psm_open},{0x59360,"read",psm_read},
-        {0x590d4,"lseek",psm_seek},{0x59878,"close",psm_close}
+        [STOCK_SEEK_SLOT]={0x590d4,"lseek",psm_seek},{0x59878,"close",psm_close}
     };
     unsigned char *reader=dlsym(stock,"strFileOpenAndGetFileSize");
     const uint32_t *entry=(const uint32_t *)reader;
     void *prior[sizeof(ops)/sizeof(ops[0])];
-    if (!entry || entry[0]!=0x3c1c0006u || entry[1]!=0x279c0b50u || entry[2]!=0x0399e021u) goto done;
+    if (!entry || entry[0]!=0x3c1c0006u || entry[1]!=0x279c0b50u || entry[2]!=0x0399e021u) {
+        fprintf(stderr,"Nexus PSM: stock file reader does not match the pinned module\n");
+        goto done;
+    }
+    /* The stock module imports these functions through the dashboard's global
+       scope. It has no dependency list for a handle-local libc lookup. */
     for (unsigned i=0; i<sizeof(ops)/sizeof(ops[0]); ++i) {
-        prior[i]=dlsym(stock,ops[i].symbol);
-        if (!prior[i] || *(void **)(reader+ops[i].offset)!=prior[i]) goto done;
+        prior[i]=dlsym(RTLD_DEFAULT,ops[i].symbol);
+        if (!prior[i] || *(void **)(reader+ops[i].offset)!=prior[i]) {
+            fprintf(stderr,"Nexus PSM: stock file reader import %s did not resolve\n",ops[i].symbol);
+            goto done;
+        }
     }
     snprintf(psm_stream.alias,sizeof(psm_stream.alias),NX_MOVIE_ENTRIES "/nxv-%08u.psm",slot&~NX_MOVIE_SCAN_FLAG);
     psm_stream.session=&s;
+    psm_stream.seek=(stock_file_seek)prior[STOCK_SEEK_SLOT];
     psm_stream.fd=-1;
     psm_stream.bytes_read=0;
     for (unsigned i=0; i<sizeof(ops)/sizeof(ops[0]); ++i) *(void **)(reader+ops[i].offset)=ops[i].hook;
