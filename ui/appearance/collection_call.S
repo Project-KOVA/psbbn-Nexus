@@ -55,3 +55,19 @@ collection_settings_syscall:
     subu    $v0, $zero, $v0
 1:  jr      $ra
      nop
+
+/* On Linux o32 pipe returns its descriptors in v0 and v1. */
+.ifdef NX_STOCK_REFRESH
+.global collection_refresh_pipe
+collection_refresh_pipe:
+    li      $v0, 4042
+    syscall
+    bnez    $a3, 2f
+     nop
+    sw      $v0, 0($a0)
+    sw      $v1, 4($a0)
+    jr      $ra
+     move   $v0, $zero
+2:  jr      $ra
+     subu   $v0, $zero, $v0
+.endif

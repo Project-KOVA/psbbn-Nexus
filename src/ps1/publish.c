@@ -23,7 +23,10 @@ int nx_ps1_publish(const struct nx_ps1_catalog *c,const unsigned char *available
     if(query(context,"delete from sce_game where note = 'Nexus PS1 library v1'"))goto fail;
     for(i=0;i<c->count;i++) {
         const struct nx_ps1_record *r=c->records+i;int n;
-        if(!nx_ps1_uri(r->id,uri)||!quote(title,sizeof(title),r->title))goto fail;
+        struct nx_ps1_group group;
+        int grouped=nx_ps1_group_find(c,i,&group);
+        if(grouped&&i!=group.member[0])continue;
+        if(!nx_ps1_uri(r->id,uri)||!quote(title,sizeof(title),grouped?group.title:r->title))goto fail;
         n=snprintf(resource,sizeof(resource),"file:" NX_PS1_ROOT "/art/%016llx",(unsigned long long)r->id);
         if(n<0||n>=(int)sizeof(resource))goto fail;
         n=snprintf(sql,sizeof(sql),
@@ -31,8 +34,9 @@ int nx_ps1_publish(const struct nx_ps1_catalog *c,const unsigned char *available
             (unsigned long long)(r->size/1024),title,available[i]?"":" [Unavailable]",r->serial,
             (unsigned long long)r->id,uri,resource);
         if(n<0||n>=(int)sizeof(sql)||query(context,sql))goto fail;
+        ++*published;
     }
     if(query(context,"commit"))goto fail;
-    *published=c->count;return 0;
+    return 0;
 fail:query(context,"rollback");return -1;
 }

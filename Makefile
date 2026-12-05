@@ -10,6 +10,18 @@ MIPS_CFLAGS := -std=gnu99 -O2 -march=r5900 -msingle-float -mabi=32 -mno-abicalls
 DASHBOARD_FLAGS := -DNEXUS_FAVORITES_PREVIEW=1 -DNEXUS_OPL_PREVIEW=1 \
     -DNEXUS_LIBRARY_PREVIEW=1 -DNEXUS_PS1_PREVIEW=1 -DNEXUS_OEM_GAME_SETTINGS=1 \
     -DNEXUS_APPS_PREVIEW=1 -DNEXUS_NAVIGATOR_SHUTDOWN=1 -DNEXUS_LOGO_EFFECTS=2
+# Enable these for images containing the music and card workers.
+NEXUS_MUSIC_REFRESH ?= 0
+NEXUS_STOCK_REFRESH ?= 0
+NEXUS_VMC_CONSOLE ?= 0
+DASHBOARD_FLAGS += -DNEXUS_MUSIC_REFRESH=$(NEXUS_MUSIC_REFRESH) -DNEXUS_VMC_CONSOLE=$(NEXUS_VMC_CONSOLE)
+ifeq ($(NEXUS_STOCK_REFRESH),1)
+ifneq ($(NEXUS_MUSIC_REFRESH),1)
+$(error NEXUS_STOCK_REFRESH requires NEXUS_MUSIC_REFRESH=1)
+endif
+DASHBOARD_FLAGS += -DNEXUS_STOCK_REFRESH=1
+$(OUT)/collection_call.o: MIPS_ASFLAGS += --defsym NX_STOCK_REFRESH=1
+endif
 STORAGE := block catalog collection_provider exfat iso launch layout scanner
 STORAGE_OBJECTS := $(addprefix $(OUT)/,$(addsuffix .o,$(STORAGE)))
 
@@ -35,7 +47,7 @@ $(OUT)/%.o: $(UI)/%.c | $(OUT)
 	$(MIPS_PREFIX)gcc $(MIPS_CFLAGS) -c $< -o $@
 
 $(OUT)/%.o: $(UI)/%.S | $(OUT)
-	$(MIPS_PREFIX)as -march=r5900 -msingle-float -I $(UI) -o $@ $<
+	$(MIPS_PREFIX)as $(MIPS_ASFLAGS) -march=r5900 -msingle-float -I $(UI) -o $@ $<
 
 $(OUT)/icon-reuse.o: src/browse/icon_reuse.c | $(OUT)
 	$(MIPS_PREFIX)gcc $(MIPS_CFLAGS) -c $< -o $@

@@ -119,15 +119,16 @@ int nx_sonic_opl_prepare(int shared_card)
     return disc && check_core() ? 0 : -EINVAL;
 }
 
-static int shared_card_map(McImageSpec *spec, struct nx_opl_fragment *map, unsigned capacity,
-                           unsigned device, const bd_fragment_t *iso, unsigned iso_count, int *extended)
+static const char *const shared_cards[] = {NX_SHARED_VMC_PATH, NX_SHARED_VMC_SLOT2_PATH};
+
+static int shared_card_map(const char *path, McImageSpec *spec, struct nx_opl_fragment *map,
+                           unsigned capacity, unsigned device, int *extended)
 {
-    if (!iso_count || iso_count > NX_OPL_MAX_FRAGMENTS || !capacity ||
-        vmc_image_inspect(NX_SHARED_VMC_PATH, spec) < 0 || spec->cspec.CardSize != NX_SHARED_VMC_BYTES/512)
+    if (!capacity || vmc_image_inspect(path, spec) < 0 || spec->cspec.CardSize != NX_SHARED_VMC_BYTES/512)
         return -EINVAL;
     char driver[8] = {0};
     unsigned actual_device = UINT32_MAX;
-    int fd = open(NX_SHARED_VMC_PATH, O_RDWR);
+    int fd = open(path, O_RDWR);
     if (fd < 0) return -ENOENT;
     int iop_fd = ps2sdk_get_iop_fd(fd);
     int count = -1;
@@ -138,13 +139,22 @@ static int shared_card_map(McImageSpec *spec, struct nx_opl_fragment *map, unsig
         count = fileXioIoctl2(iop_fd, USBMASS_IOCTL_GET_FRAGLIST, NULL, 0, map, capacity*sizeof(*map));
     if (close(fd) < 0 || count <= 0 || (unsigned)count > capacity ||
         !nx_opl_fragment_map(map, count, NX_SHARED_VMC_BYTES, extended)) return -EINVAL;
-    for (int i = 0; i < count; ++i)
-        for (unsigned j = 0; j < iso_count; ++j) {
-            if (!iso[j].count || iso[j].sector > UINT64_MAX - iso[j].count) return -EINVAL;
-            if (map[i].sector < iso[j].sector + iso[j].count && iso[j].sector < map[i].sector + map[i].count)
-                return -EINVAL;
-        }
     return count;
+}
+
+static int separate_fragments(const struct nx_opl_fragment *map, unsigned count,
+                              const void *others, unsigned other_count)
+{
+    const unsigned char *data = others;
+    for (unsigned j = 0; j < other_count; ++j) {
+        struct nx_opl_fragment other;
+        memcpy(&other, data + j*sizeof(other), sizeof(other));
+        if (!other.count || other.sector > UINT64_MAX - other.count) return 0;
+        for (unsigned i = 0; i < count; ++i)
+            if (map[i].sector < other.sector + other.count && other.sector < map[i].sector + map[i].count)
+                return 0;
+    }
+    return 1;
 }
 
 int nx_sonic_neutrino_vmc(void *bd_settings, void *mc_settings)
@@ -156,12 +166,20 @@ int nx_sonic_neutrino_vmc(void *bd_settings, void *mc_settings)
     if (!count || bd->file[FHI_FID_CDVD].frag_start || count >= BDM_MAX_FRAGS) return -EINVAL;
     struct nx_opl_fragment map[NX_OPL_MAX_FRAGMENTS] __attribute__((aligned(64)));
     unsigned char *frags = (unsigned char *)bd + offsetof(struct fhi_bd, frags);
-    int extended;
     memset(mc, 0, sizeof(*mc));
-    int found = shared_card_map(&mc->card[0], map, BDM_MAX_FRAGS-count, bd->devNr, (const void *)frags, count, &extended);
-    if (found < 0) return found;
-    memcpy(frags + count*sizeof(*map), map, found*sizeof(*map));
-    bd->file[FHI_FID_MC0] = (struct fhi_bd_file){count, found, NX_SHARED_VMC_BYTES};
+    for (unsigned i = 0; i < 2; ++i) {
+        int extended;
+        unsigned capacity = BDM_MAX_FRAGS-count;
+        if (capacity > NX_OPL_MAX_FRAGMENTS) capacity = NX_OPL_MAX_FRAGMENTS;
+        int found = shared_card_map(shared_cards[i], &mc->card[i], map, capacity, bd->devNr, &extended);
+        if (found < 0 || !separate_fragments(map, found, frags, count)) {
+            nx_sonic_native_log("Shared PS2 virtual card slot %u unavailable\n", i + 1);
+            return found < 0 ? found : -EINVAL;
+        }
+        memcpy(frags + count*sizeof(*map), map, found*sizeof(*map));
+        bd->file[FHI_FID_MC0+i] = (struct fhi_bd_file){count, found, NX_SHARED_VMC_BYTES};
+        count += found;
+    }
     return 0;
 }
 
@@ -174,20 +192,28 @@ static int setup_opl_card(void)
         if (!slot[i]) return -EINVAL;
         memset(slot[i], 0, sizeof(*slot[i]));
     }
-    McImageSpec spec;
     struct nx_opl_fragment map[NX_OPL_MAX_FRAGMENTS] __attribute__((aligned(64)));
-    const bd_fragment_t *iso = (const void *)((const unsigned char *)disc + offsetof(OplCdvdSettingsBdm, frags));
-    int extended;
-    int found = shared_card_map(&spec, map, NX_OPL_MAX_FRAGMENTS, disc->bdDeviceId, iso, disc->fragfile[0].frag_count, &extended);
-    if (found < 0) return found;
-    slot[0]->active = 1;
-    slot[0]->flags = spec.flags;
-    slot[0]->cspec.PageSize = spec.cspec.PageSize;
-    slot[0]->cspec.BlockSize = spec.cspec.BlockSize;
-    slot[0]->cspec.CardSize = spec.cspec.CardSize;
-    slot[0]->frag_count = found;
-    memcpy(slot[0]->frags, map, found*sizeof(*map));
-    if (extended) disc->hddIsLBA48 = 1;
+    const void *iso = (const unsigned char *)disc + offsetof(OplCdvdSettingsBdm, frags);
+    unsigned iso_count = disc->fragfile[0].frag_count;
+    if (!iso_count || iso_count > NX_OPL_MAX_FRAGMENTS) return -EINVAL;
+    for (unsigned i = 0; i < 2; ++i) {
+        McImageSpec spec;
+        int extended;
+        int found = shared_card_map(shared_cards[i], &spec, map, NX_OPL_MAX_FRAGMENTS, disc->bdDeviceId, &extended);
+        if (found < 0 || !separate_fragments(map, found, iso, iso_count) ||
+            (i && !separate_fragments(map, found, slot[0]->frags, slot[0]->frag_count))) {
+            nx_sonic_native_log("Shared PS2 virtual card slot %u unavailable\n", i + 1);
+            return found < 0 ? found : -EINVAL;
+        }
+        slot[i]->active = 1;
+        slot[i]->flags = spec.flags;
+        slot[i]->cspec.PageSize = spec.cspec.PageSize;
+        slot[i]->cspec.BlockSize = spec.cspec.BlockSize;
+        slot[i]->cspec.CardSize = spec.cspec.CardSize;
+        slot[i]->frag_count = found;
+        memcpy(slot[i]->frags, map, found*sizeof(*map));
+        if (extended) disc->hddIsLBA48 = 1;
+    }
     return 0;
 }
 

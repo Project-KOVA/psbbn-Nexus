@@ -36,6 +36,8 @@ int collection_sonic_path(void *amx, const int *args)
     library_launch.armed=0;
     int prepared=library_launch_path(amx,args,&handled);
     if(handled){sonic_launch.script=0;return prepared;}
+    if (view.library_page && amx == view.script && args[0] == 12 &&
+        next_instruction(amx) == 0x1426c && vmc_creation_pending()) return -7;
     int type = native(SONIC_BOOT_PATH, amx, args);
     if (!view.library_page || amx != view.script || args[0] != 12 || next_instruction(amx) != 0x1426c)
         return type;

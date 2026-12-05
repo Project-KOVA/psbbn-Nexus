@@ -20,6 +20,7 @@ TITLE = 'SONIC HEROES.iso'
 GAME_BYTES = 4698767360
 CD_GAME = 'SCES_123.45'
 CD_TITLE = 'A different game.iso'
+DVD_FOLDER, CD_FOLDER = 'dVd', 'cD'
 USB_OFFSET = 1024 * 1024
 CD_URI = 'pfs:/PP.NEXUS.L8000000000000000'
 URI = 'pfs:/PP.NEXUS.L8000000000000001'
@@ -61,7 +62,7 @@ def make_usb(path):
     assert checksum(upcase) == struct.unpack_from('<I', root, 36)[0]
     payloads = {
         0: mbr, USB_OFFSET: boot, USB_OFFSET + 24 * 512: fat_header,
-        at(2): root + directory_set('DVD', 5, cluster_bytes, True) + directory_set('CD', 6, cluster_bytes, True),
+        at(2): root + directory_set(DVD_FOLDER, 5, cluster_bytes, True) + directory_set(CD_FOLDER, 6, cluster_bytes, True),
         at(3): bitmap, at(4): upcase, at(5): entry(TITLE, 8, GAME_BYTES),
         at(6): entry(CD_TITLE, 7, cluster_bytes), at(7): iso(CD_GAME), at(8): iso(GAME),
     }
@@ -117,6 +118,12 @@ def main(output):
         def usb_title(uri=URI):
             return sql("select title from sce_game where uri='" + uri + "'")
 
+        def refresh_counts(ps2, usb_counts):
+            env = dict(os.environ, NEXUS_LIBRARY_USB_FIXTURE=str(usb))
+            report = subprocess.check_output([worker, hdd, state, database, 'refresh-ui'], env=env)
+            events = list(struct.iter_unpack('<4I', report))
+            assert (2, *ps2, 0) in events and (3, *usb_counts, 0) in events, events
+
         def check_token(path, game):
             token = receipt.read_bytes().rstrip(b'\0').decode()
             assert 'NXL2|NX1000|' in token and token.endswith('|usb:' + path)
@@ -126,19 +133,19 @@ def main(output):
         # the USB catalog itself no longer exists.
         sql("insert into sce_game(title,uri,note) values('Old (USB) [Unavailable]',"
             f"'{URI}','Nexus USB preview');")
-        run('refresh')
+        refresh_counts((1, 0), (1, 0))
         assert not usb_title() and not usb_title(CD_URI)
         boot, directory_offset, iso_offset = make_usb(usb)
-        run('refresh')
+        refresh_counts((0, 0), (0, 0))
         assert usb_title() == 'SONIC HEROES (USB) [Neutrino only]'
         assert usb_title(CD_URI) == 'A different game (USB) [Neutrino only]'
         hdd_rows = sql("select uri from sce_game where note='Nexus library v2' order by uri")
         assert hdd_rows == 'pfs:/PP.NEXUS.L0000000000000001'
         receipt = state / 'launch'
         run('launch', URI, 'NX2000')
-        check_token('DVD/' + TITLE, GAME)
+        check_token(f'{DVD_FOLDER}/{TITLE}', GAME)
         run('launch', CD_URI, 'NX1000')
-        check_token('CD/' + CD_TITLE, CD_GAME)
+        check_token(f'{CD_FOLDER}/{CD_TITLE}', CD_GAME)
 
         renamed = 'Sonic Heroes (USA).ISO'
         with usb.open('r+b') as disk:
@@ -147,7 +154,7 @@ def main(output):
         run('refresh')
         assert usb_title() == 'Sonic Heroes (USA) (USB) [Neutrino only]'
         run('launch', URI, 'NX1000')
-        check_token('DVD/' + renamed, GAME)
+        check_token(f'{DVD_FOLDER}/{renamed}', GAME)
 
         detached = usb.with_suffix('.detached')
         saved = state / 'games-usb.nxc'
@@ -158,8 +165,8 @@ def main(output):
         usb.rename(detached)
         run('launch', URI, 'NX1000', okay=False)
         assert not receipt.exists()
-        for _ in range(2):
-            run('refresh')
+        for hidden in (2, 0):
+            refresh_counts((0, 0), (hidden, 0))
             assert sql("select count(*) from sce_game where note='Nexus USB preview'") == '0'
             assert sql(favorite_query) == hdd_rows
             assert saved.read_bytes() == before and not (state / 'retired.db').exists()
@@ -167,7 +174,7 @@ def main(output):
         for uri in (URI, CD_URI):
             run('launch', uri, 'NX1000')
         assert not usb_title() and not usb_title(CD_URI)
-        run('refresh')
+        refresh_counts((0, 0), (0, 2))
         assert usb_title() == 'Sonic Heroes (USA) (USB) [Neutrino only]'
         assert usb_title(CD_URI) == 'A different game (USB) [Neutrino only]'
         assert sql(favorite_query) == favorites_online
@@ -198,16 +205,20 @@ def main(output):
         run('refresh')
         assert usb_title() == 'Sonic Heroes (USA) (USB) [Neutrino only]'
         run('launch', URI, 'NX1000')
-        check_token('DVD/' + renamed, GAME)
+        check_token(f'{DVD_FOLDER}/{renamed}', GAME)
         with usb.open('r+b') as disk:
             disk.seek(iso_offset)
             disk.write(iso('SLUS_000.00'))
         run('launch', URI, 'NX1000', okay=False)
         assert not receipt.exists()
         run('launch', CD_URI, 'NX1000')
-        check_token('CD/' + CD_TITLE, CD_GAME)
+        check_token(f'{CD_FOLDER}/{CD_TITLE}', CD_GAME)
         assert sql("select uri from sce_game where note='Nexus library v2' order by uri") == hdd_rows
         assert sql("select title from sce_game where uri='pfs:/LEGACY'") == 'Legacy'
+        with hdd.open('r+b') as disk:
+            disk.seek(EXFAT + directory)
+            disk.write(bytes(96))
+        refresh_counts((0, 1), (0, 0))
     (output / 'usb-host-results.json').write_text(json.dumps(dict(
         discovers_cd_and_dvd=True, independent_title_dispatch=True,
         connected_launch_token=True, native_decoder_accepts=True, renamed_iso_keeps_row=True,

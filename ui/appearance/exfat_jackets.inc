@@ -3,6 +3,7 @@
  */
 /* The stock carousel and Nexus List share one locally published jacket. */
 #include "../../include/nexus_jacket.h"
+#include "../../include/nexus_vmc_create_console.h"
 #ifndef NEXUS_PS1_PREVIEW
 #define NEXUS_PS1_PREVIEW 0
 #endif
@@ -10,6 +11,19 @@
 #define JACKET_REFRESH_URI "file:/opt0/bn/script/game/nexus-refresh.xml"
 
 volatile int collection_jacket_refresh_status;
+enum { REFRESH_PS2_FAILED=1, REFRESH_PS1_FAILED=2, REFRESH_ART_FAILED=4, REFRESH_VOLUME_BUSY=8 };
+
+static const char *refresh_error(int status)
+{
+    switch(status) {
+    case REFRESH_PS2_FAILED: return "PS2 refresh failed. Check CD/DVD and retry.";
+    case REFRESH_PS1_FAILED: return "PS1 refresh failed. Check POPS and retry.";
+    case REFRESH_PS2_FAILED|REFRESH_PS1_FAILED: return "PS2 and PS1 refresh failed. Check the drive and retry.";
+    case REFRESH_ART_FAILED: return "Artwork refresh failed. Retry Refresh Library.";
+    case REFRESH_VOLUME_BUSY: return "Drive recovery pending. Retry Refresh Library.";
+    default: return 0;
+    }
+}
 #if defined(__mips__) || defined(TEST_GAME_SETTINGS_IO)
 extern int collection_settings_syscall(unsigned,uintptr_t,uintptr_t,uintptr_t);
 #else
@@ -19,6 +33,15 @@ static int collection_settings_syscall(unsigned call,uintptr_t a,uintptr_t b,uin
     return -2;
 }
 #endif
+
+static int vmc_creation_pending(void)
+{
+#if NEXUS_VMC_CONSOLE
+    return collection_settings_syscall(4033, (uintptr_t)NXVC_CREATE_JOURNAL, 0, 0) == 0;
+#else
+    return 0;
+#endif
+}
 
 static int art_prefix(const char **text,const char *prefix)
 {

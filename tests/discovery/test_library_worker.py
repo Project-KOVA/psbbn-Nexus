@@ -72,8 +72,8 @@ def check_library(folder):
     def allocate(first,count):
         for cluster in range(first,first+count):volume[bitmap+(cluster-2)//8]|=1<<((cluster-2)%8)
     volume[root+64:root+cluster_bytes]=bytes(cluster_bytes-64)
-    volume[root+64:root+160]=directory_set('DVD',100,cluster_bytes,True)
-    volume[root+160:root+256]=directory_set('CD',101,cluster_bytes,True)
+    volume[root+64:root+160]=directory_set('dVd',100,cluster_bytes,True)
+    volume[root+160:root+256]=directory_set('cD',101,cluster_bytes,True)
     allocate(100,2)
     files=[('SLUS_207.18','First.iso',110),('SCUS_973.99','Second.iso',130)]
     for index,(game_id,name,cluster) in enumerate(files):
@@ -116,6 +116,7 @@ def check_library(folder):
     assert sql("select count(*) from sce_game where title='Legacy'")=='1'
     uri=sql("select uri from sce_game where title_id='SLUS_207.18'")
     run('launch',uri,'NX4101');token=(folder/'state/launch').read_bytes();assert b'NX4101|SLUS_207.18|' in token
+    assert token.endswith(b'|dVd/First.iso\0')
     if os.environ.get('NEXUS_LIBRARY_IGR_TEST'):
         for setting in ['NX1040','NX2040','NX3040','NX4040']:
             run('launch',uri,setting)
@@ -149,13 +150,31 @@ def check_library(folder):
     settings=folder/'game-settings'/uri.removeprefix('pfs:/')
     favorite.write_text('NXF1\n'+uri+'\n')
     settings.write_bytes(b'fixture settings')
-    with image.open('r+b') as disk:disk.seek(EXFAT+at(100));disk.write(bytes(96))
+    # A PC-created directory outside CD/DVD may contain entries the legacy
+    # reader cannot traverse. It must not keep a deleted ISO in Collection.
+    allocate(102,1)
+    with image.open('r+b') as disk:
+        disk.seek(EXFAT+bitmap);disk.write(volume[bitmap:bitmap+cluster_bytes])
+        disk.seek(EXFAT+root+256);disk.write(directory_set('$RECYCLE.BIN',102,cluster_bytes,True))
+        disk.seek(EXFAT+at(102));disk.write(b'\x84'+bytes(31))
+        disk.seek(EXFAT+at(100));disk.write(bytes(96))
     run('launch',uri,'NX1000',okay=False);assert not (folder/'state/launch').exists()
     run('refresh')
     assert not sql("select uri from sce_game where title_id='SLUS_207.18'")
-    assert sql("select uri from retired where path='DVD/First.iso'", archive)==uri
+    assert not sql("select uri from sce_game where uri='%s'" % uri)
+    assert sql("select uri from retired where path='dVd/First.iso'", archive)==uri
     second=sql("select uri from sce_game where title_id='SCUS_973.99'")
     run('launch',second,'NX1000')
+    assert (state/'launch').read_bytes().endswith(b'|cD/Second.iso\0')
+    with image.open('r+b') as disk:
+        disk.seek(EXFAT+at(101));disk.write(bytes(96))
+    assert json.loads(run('refresh').stdout)['rows']==0
+    assert sql("select count(*) from sce_game where note='Nexus library v2'")=='0'
+    assert json.loads(run('refresh').stdout)['rows']==0
+    with image.open('r+b') as disk:
+        disk.seek(EXFAT+at(101));disk.write(volume[at(101):at(101)+96])
+    run('refresh')
+    assert sql("select uri from sce_game where title_id='SCUS_973.99'")==second
     (folder/'state/incomplete').write_text('injected interruption\n')
     run('launch',second,'NX1000',okay=False)
     (folder/'state/incomplete').unlink()
@@ -236,7 +255,7 @@ def check_library(folder):
     third = directory_set('Third.iso', 150, 65536)
     fourth = directory_set('Fourth.iso', 166, 65536)
     entries = [directory_set(f'Game{i:04}.iso', 400 + i, 512) for i in range(entry_count)]
-    volume[root + 64:root + 160] = directory_set('DVD', directory, directory_clusters * cluster_bytes, True)
+    volume[root + 64:root + 160] = directory_set('dVd', directory, directory_clusters * cluster_bytes, True)
     volume[at(150):at(150) + 65536] = iso('SLUS_111.11')
     volume[at(166):at(166) + 65536] = iso('SLUS_222.22')
     def write_dvd(*rows):

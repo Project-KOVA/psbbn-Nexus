@@ -216,12 +216,11 @@ static void navigator_reopen(void)
     }
 }
 
-static int navigator_boot_game(void *amx, const char *uri, int platform)
+static int navigator_boot_runtime(void *amx, const char *runtime, int platform)
 {
     enum { BOOT_KEY = 0x4d0b38, BOOT_INIT = 0x4d0c10 };
     static const char base64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     static const char rotated[] = "NOPQRSTUVWXYZABCDEFGHIJKLMnopqrstuvwxyzabcdefghijklm0123456789+/";
-    const char *runtime = library_prepare_launch(uri, platform);
     if (!runtime) return 0;
 
     /* Same hdd0 application and per-record handoff token as Collection X. */
@@ -256,6 +255,10 @@ static int navigator_boot_game(void *amx, const char *uri, int platform)
     return 1;
 }
 
+static int navigator_boot_game(void *amx,const char *uri,int platform)
+{
+    return navigator_boot_runtime(amx,library_prepare_launch(uri,platform),platform);
+}
 static int navigator_game_link_selected(void *amx, const int *args)
 {
     if (args[0] != 16 || args[4] != 2 || next_instruction(amx) != 0x2d68 || !navigator_script(amx))

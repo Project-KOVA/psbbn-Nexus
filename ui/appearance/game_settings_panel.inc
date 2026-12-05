@@ -1,11 +1,15 @@
+/* psbbn-Nexus
+ * Copyright (C) 2026 Danny Nunez (dnunezx)
+ */
 /* Shared settings panel. Carousel keeps the signed Options menu alive below it. */
-enum { SETTINGS_CLOSED, SETTINGS_MAIN, SETTINGS_CORE, SETTINGS_DISPLAY, SETTINGS_COMPAT, SETTINGS_UNAVAILABLE, SETTINGS_CARD, SETTINGS_LOGO, SETTINGS_PS1_CARD };
-enum { SETTINGS_MAX_ROWS = 7, SETTINGS_LOGO_ROW = 5 };
+enum { SETTINGS_CLOSED, SETTINGS_MAIN, SETTINGS_CORE, SETTINGS_DISPLAY, SETTINGS_COMPAT, SETTINGS_UNAVAILABLE, SETTINGS_CARD, SETTINGS_LOGO, SETTINGS_PS1_CARD, SETTINGS_PS1_DISCS, SETTINGS_LAUNCH_DISC };
+static int collection_boot_disc(void *amx,const int *uri,unsigned disc);
+enum { SETTINGS_MAX_ROWS = 7, SETTINGS_LOGO_ROW = 5, PS1_DISC_ASSIGNMENT_ROW = 3 };
 enum { SETTINGS_TITLE_MS = 140, SETTINGS_ROWS_MS = 120 };
 enum { APPEARANCE_SET_COLOR = 0xa00600, APPEARANCE_ANIM_COLOR = 0xa00610 };
 static struct {
     int page, cursor, carousel, root, heading, rows[SETTINGS_MAX_ROWS], notice;
-    int popup, menu, row, release, favorite, cancel, read_only, navigator_option;
+    int popup, menu, row, release, favorite, cancel, read_only, navigator_option, disc_count;
     int popup_visible, popup_children, footer;
     int stock_root, stock_menu, stock_page, stock_item, stock_rows[SETTINGS_MAX_ROWS], stock_release;
     int stock_focus, stock_focus_target, stock_focus_pending;
@@ -17,7 +21,8 @@ static struct {
     char path[SETTINGS_PATH_BYTES];
     struct game_preferences value;
     const char *status;
-    int opl_available, default_core, default_card, save_pending, ps1_card;
+    int opl_available, default_core, default_card, save_pending;
+    int ps1_card, ps1_choice, ps1_default_choice, ps1_physical_available;
 } settings;
 
 static const char *const settings_video[] = {
@@ -43,7 +48,7 @@ static const struct compatibility_mode opl_modes[] = {
     {"Mode 6 - Disable IGR", NX_RETURN_DISABLE},
 };
 static const char *const settings_headings[] = {
-    "", "Game Settings", "Core", "Display", "Compatibility", "Game Settings", "Memory Card", "Show PS2 Logo", "PS1 Memory Card"
+    "", "Game Settings", "Core", "Display", "Compatibility", "Game Settings", "Memory Card", "Show PS2 Logo", "PS1 Game Settings", "Disc Assignment", "Launch Disc"
 };
 
 static const struct {
@@ -115,13 +120,21 @@ static void settings_reset(void)
     for (unsigned i = 0; i < sizeof(settings); ++i) p[i] = 0;
 }
 
-static int settings_row_count(void)
+#include "disc_assignment.inc"
+static int settings_game_row_count(void)
 {
     if (settings.page == SETTINGS_COMPAT)
         return 1 + (settings_uses_opl() ? sizeof(opl_modes) / sizeof(*opl_modes) :
                     sizeof(settings_modes) / sizeof(*settings_modes));
-    static const unsigned char counts[] = {0, 4, 3, SETTINGS_DISPLAY_COUNT, 0, 0, 3, 3, 1};
+    static const unsigned char counts[] = {0, 4, 3, SETTINGS_DISPLAY_COUNT, 0, 0, 3, 3, 4};
     return counts[settings.page] + 3 * (settings.page == SETTINGS_MAIN && settings.opl_available);
+}
+
+static int settings_row_count(void)
+{
+    if (settings.page == SETTINGS_LAUNCH_DISC) return settings.disc_count;
+    if (settings.page == SETTINGS_PS1_DISCS) return disc_choice.count ? 3 + disc_choice.count : 1;
+    return settings_game_row_count();
 }
 
 static int settings_stock_enabled(void)
@@ -164,6 +177,7 @@ int collection_settings_set_color(void *amx, const int *args)
                 int row = settings.option_item - 1;
                 disabled = !game_settings && site == 0x5850 && row >= OPTION_NAVIGATOR &&
                            !(row == OPTION_NAVIGATOR && navigator_option_available()) &&
+                           !(row == OPTION_DELETE && settings.disc_count) &&
                            (settings.read_only || options_unavailable(row));
                 int tinted[] = {20, args[1], 0, 0, 0, args[5]};
                 menu_accent_rgb(tinted, accent, disabled);
@@ -314,6 +328,10 @@ static const char *settings_row_name(int i, int *checked, int *disabled)
     unsigned compatibility = opl ? settings.value.opl_compatibility : settings.value.compatibility;
     *checked = *disabled = 0;
     switch (settings.page) {
+    case SETTINGS_LAUNCH_DISC: {
+        static const char *const names[] = {"Disc 1","Disc 2","Disc 3","Disc 4"};
+        return names[i];
+    }
     case SETTINGS_MAIN:
         if (settings.opl_available && i == 3) return "Memory Card";
         if (settings.opl_available && i == 4) {
@@ -346,8 +364,18 @@ static const char *settings_row_name(int i, int *checked, int *disabled)
         *checked = settings.value.logo == i;
         return logo_names[i];
     case SETTINGS_PS1_CARD:
-        *checked = settings.ps1_card == NX_PS1_CARD_SHARED;
-        return "Shared PS1 Pair";
+        if (i == PS1_DISC_ASSIGNMENT_ROW) return "Disc Assignment";
+        *checked = settings.ps1_choice == i;
+        if (i == NX_PS1_USE_PHYSICAL) {
+            *disabled = !settings.ps1_physical_available;
+            if (*disabled) *checked = 0;
+            return *disabled ? "Physical Card (Unavailable)" : "Physical Memory Card";
+        }
+        if (i == NX_PS1_USE_DEFAULT)
+            return settings.ps1_default_choice == NX_PS1_USE_PHYSICAL ? "Use Default (Physical)" : "Use Default (Virtual)";
+        return "Virtual Memory Card";
+    case SETTINGS_PS1_DISCS:
+        return settings_set_row(i, checked, disabled);
     default:
         return "Back";
     }
@@ -391,10 +419,23 @@ static void settings_destroy_stock_page(void *amx)
     settings.stock_focus_target = settings.stock_focus_pending = 0;
 }
 
+static const char *settings_notice(void)
+{
+    if (settings.save_pending) return "Saving settings...";
+    if (settings.status) return settings.status;
+    if (settings.page != SETTINGS_PS1_CARD) return 0;
+    if (settings.ps1_card < 0 || settings.ps1_choice < 0) return "Saved card choice could not be read";
+    int choice = settings.ps1_choice == NX_PS1_USE_DEFAULT ? settings.ps1_default_choice : settings.ps1_choice;
+    if (settings.ps1_physical_available && choice == NX_PS1_USE_PHYSICAL)
+        return settings.ps1_card & NX_PS1_CARD_SHARED ?
+            "Slot 1 physical. Slot 2 shared VMC." : "Slot 1 physical. Slot 2 game's VMC.";
+    return settings.ps1_card & NX_PS1_CARD_SHARED ? "Using Shared PS1 VMC Pair" : "Using this game's saved cards";
+}
+
 static void settings_render(void *amx, int offset, int *buffer)
 {
     int count = settings_row_count();
-    const char *status = settings.save_pending ? "Saving settings..." : settings.status;
+    const char *status = settings_notice();
     if (settings_stock_enabled()) {
         if (settings.stock_page != settings.page) {
             settings_focus(amx, 0);
@@ -447,7 +488,7 @@ static void settings_render(void *amx, int offset, int *buffer)
     else selector_label(amx, settings.rows[settings.cursor], offset, buffer);
 }
 
-static int settings_open(void *amx, unsigned held, int carousel, int offset, int *buffer)
+static int settings_open_panel(void *amx, unsigned held, int carousel, int offset, int *buffer,int pick_disc)
 {
     settings.carousel = carousel;
     int stock = settings_stock_enabled();
@@ -497,10 +538,15 @@ static int settings_open(void *amx, unsigned held, int carousel, int offset, int
     settings.default_card = settings.save_pending ? settings_write.default_card :
         settings.opl_available ? settings_default_card() : CARD_PHYSICAL;
     settings.page = SETTINGS_MAIN;
-    if (ps1) {
+    if (ps1 && pick_disc) {
+        settings.page = SETTINGS_LAUNCH_DISC;
+    } else if (ps1) {
         settings.page = SETTINGS_PS1_CARD;
         settings.ps1_card = settings_ps1_card_load(settings.path);
-        if (settings.ps1_card < 0) settings.status = "Saved card choice could not be read";
+        settings.ps1_choice = settings_ps1_title_choice(settings.path, settings.ps1_card);
+        settings.ps1_default_choice = settings_ps1_default_card();
+        settings.disc_count = settings_group_count();
+        settings.ps1_physical_available = settings_ps1_physical_available();
     } else if (!supported) {
         settings.page = SETTINGS_UNAVAILABLE;
         settings.status = "Unavailable for this entry";
@@ -535,6 +581,10 @@ static int settings_open(void *amx, unsigned held, int carousel, int offset, int
     return 1;
 }
 
+static int settings_open(void *amx,unsigned held,int carousel,int offset,int *buffer)
+{
+    return settings_open_panel(amx,held,carousel,offset,buffer,0);
+}
 static void settings_close(void *amx, unsigned held, int offset, int *buffer)
 {
     settings_destroy_stock_page(amx);
@@ -601,7 +651,14 @@ static void settings_frame(void *amx, unsigned held, int offset, int *buffer)
         return;
     }
     if (pressed & CANCEL) {
-        if (settings.page == SETTINGS_MAIN || settings.page == SETTINGS_UNAVAILABLE || settings.page == SETTINGS_PS1_CARD) {
+        if (settings.page == SETTINGS_PS1_DISCS) {
+            settings.page = SETTINGS_PS1_CARD;
+            settings.cursor = PS1_DISC_ASSIGNMENT_ROW;
+            settings.status = 0;
+            settings_render(amx, offset, buffer);
+            return;
+        }
+        if (settings.page == SETTINGS_MAIN || settings.page == SETTINGS_UNAVAILABLE || settings.page == SETTINGS_PS1_CARD || settings.page == SETTINGS_LAUNCH_DISC) {
             settings_close(amx, held, offset, buffer);
             return;
         }
@@ -611,15 +668,23 @@ static void settings_frame(void *amx, unsigned held, int offset, int *buffer)
     } else if (pressed & (UP | DOWN)) {
         int next = settings.cursor + ((pressed & DOWN) != 0) - ((pressed & UP) != 0);
         if (next >= 0 && next < settings_row_count()) settings.cursor = next;
+    } else if (settings.page == SETTINGS_LAUNCH_DISC) {
+        if (!collection_boot_disc(amx,options.url,settings.cursor+1)) settings.status = "Could not launch selected disc";
+    } else if (settings.page == SETTINGS_PS1_DISCS) {
+        settings_set_confirm();
+    } else if (settings.page == SETTINGS_PS1_CARD && settings.cursor == PS1_DISC_ASSIGNMENT_ROW) {
+        settings.page = SETTINGS_PS1_DISCS;
+        settings_set_list(0);
+        settings.cursor = disc_choice.active ? 1 : 0;
     } else if (settings.page == SETTINGS_PS1_CARD) {
-        if (guest_call(0x911ba0, "/opt0/bn/nexus/library/ps1/worker shared-card", 0, 0, 0)) {
-            settings.status = "Shared pair unavailable. Check Browse";
-        } else if (settings_use_shared_ps1_pair(settings.path)) {
-            settings.ps1_card = NX_PS1_CARD_SHARED;
-            settings.status = "Memory card choice saved";
-        } else {
-            settings.status = "Could not save memory card choice";
-        }
+        char path[SETTINGS_PATH_BYTES];
+        if (settings.cursor == NX_PS1_USE_PHYSICAL && !settings.ps1_physical_available) return;
+        settings_ps1_choice_path(settings.path, path);
+        if (settings_save_ps1_choice(path, settings.cursor)) {
+            settings.ps1_choice = settings.cursor;
+            settings.stock_page = SETTINGS_CLOSED;
+            settings.status = 0;
+        } else settings.status = "Could not save memory card choice";
     } else if (settings.page != SETTINGS_UNAVAILABLE) {
         struct game_preferences updated = settings.value;
         int i = settings.cursor;
@@ -757,6 +822,7 @@ static void settings_popup_attach(void *amx, const int *args)
         else if (options_contains(amx, args[4], "optmenu4")) settings.row = 4;
         else return;
         settings.popup = args[1];
+        settings.disc_count = 0;
         settings.read_only = settings.row == 1;
         if (view.ordered_options) {
             settings.option_accent = menu_read_accent();
@@ -764,8 +830,10 @@ static void settings_popup_attach(void *amx, const int *args)
             settings.favorite = -1;
             int offset, *buffer;
             if (begin_scratch(amx, TITLE_CELLS, &offset, &buffer)) {
-                if (list ? options_identity(offset, buffer) : options_bind(view.catalog_count, offset, buffer))
+                if (list ? options_identity(offset, buffer) : options_bind(view.catalog_count, offset, buffer)) {
                     settings.favorite = favorite_status(options.url);
+                    settings.disc_count = settings_group_count();
+                }
                 if(settings_library_record(options.url))settings.read_only=1;
                 end_scratch(amx, offset);
             }
@@ -894,11 +962,22 @@ static int settings_popup_pad(void *amx, const int *args)
         }
         if (!same || row < 0 || row >= OPTION_COUNT ||
             (row >= OPTION_NAVIGATOR && options_unavailable(row) &&
-             !(row == OPTION_NAVIGATOR && navigator_option_available()))) {
+             !(row == OPTION_NAVIGATOR && navigator_option_available()) &&
+             !(row == OPTION_DELETE && settings.disc_count))) {
             settings.cancel = !same;
             options_zero_pad(amx, args);
             return 1;
         }
+    }
+    if (view.ordered_options && row == OPTION_DELETE && settings.disc_count) {
+        int offset, *buffer;
+        if (begin_scratch(view.script, TITLE_CELLS, &offset, &buffer)) {
+            if (options_identity(offset, buffer))
+                settings_open_panel(view.script,held,1,offset,buffer,1);
+            end_scratch(view.script, offset);
+        }
+        options_zero_pad(amx, args);
+        return 1;
     }
     if (view.ordered_options && row == OPTION_NAVIGATOR && settings.navigator_option) {
         int offset, *buffer;

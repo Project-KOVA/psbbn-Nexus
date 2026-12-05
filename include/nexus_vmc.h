@@ -1,4 +1,4 @@
-/* Nexus read-only raw8 PS2 card core. Copyright (c) 2026 Danny Nunez. MIT.
+/* Nexus read-only raw PS2 card core. Copyright (c) 2026 Danny Nunez. MIT.
  * Format research: Ross Ridge's public-domain mymc; see docs/VMC-READER-V01.md.
  * Caller serializes every call, including cancel/close; callbacks may not reenter.
  */
@@ -12,8 +12,12 @@ typedef unsigned long long nxv_u64;
 enum { NXV_OK=0, NXV_MORE=1, NXV_END=2, NXV_UNSUPPORTED=-1, NXV_CORRUPT=-2,
        NXV_IO=-3, NXV_LIMIT=-4, NXV_STALE=-5, NXV_CANCELED=-6,
        NXV_ARGUMENT=-7, NXV_NOT_READY=-8 };
-#define NXV_WORKSPACE 98304u
+#define NXV_WORKSPACE 344064u
 #define NXV_IMAGE_BYTES 8388608u
+#define NXV_IMAGE64_BYTES 67108864u
+#define NXV_PS1_IMAGE_BYTES 131072u
+#define NXV_PS1_BLOCK_BYTES 8192u
+#define NXV_MAX_CLUSTERS (NXV_IMAGE64_BYTES / 1024u)
 #define NXV_MAX_SAVES 256u
 
 typedef struct {
@@ -56,6 +60,7 @@ int nxv_begin(nxv_workspace *, const nxv_source *, nxv_u64 session, nxv_card **)
 int nxv_step(nxv_card *, unsigned int units);
 int nxv_get_info(nxv_card *, nxv_info *);
 int nxv_get_save(nxv_card *, nxv_u32 index, nxv_save *);
+int nxv_ps1_title(nxv_card *, nxv_save_ref, unsigned char title[65]);
 /* One directory record per call. MORE skips dot/deleted entries. Returned file
  * reference owns one of four handles; close it. Directories return no handle.
  * Cursor is an entry index; no recursive path interpretation. */
@@ -66,4 +71,12 @@ int nxv_close_file(nxv_card *, nxv_file_ref);
  * External native workers still need independent session leases until joined. */
 void nxv_cancel(nxv_card *);
 void nxv_close(nxv_card *);
+
+enum nxv_save_operation { NXV_SAVE_COPY, NXV_SAVE_MOVE, NXV_SAVE_DELETE };
+/* Edits target a caller-owned draft. Discard it on any error. Reopen and
+ * validate every changed card from the draft before committing it. */
+typedef int (*nxv_draft_write)(void *, nxv_u64, const void *, nxv_u32);
+int nxv_edit_save(nxv_card *source, const char *name, nxv_draft_write source_write,
+                  nxv_card *destination, nxv_draft_write destination_write,
+                  enum nxv_save_operation operation);
 #endif

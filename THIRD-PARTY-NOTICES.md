@@ -10,3 +10,10 @@
 - The OPL binding adapts LUNA's ATA launcher under [AFL-3.0](licenses/Neutrino-AFL-3.0.txt). The PS2 core return hooks preserve their original licenses and notices.
 
 The Sony return patch applies to the Nexus-adapted Neutrino and OPL core sources used for RC7. Apply `src/launch/sony-igr.patch` from their common parent and copy `src/launch/neutrino_igr_restore.inc` beside Neutrino's `padhook.c`. The changes retain the upstream core licenses. The final firmware handoff was checked in PCSX2. Full in-game return on Sony hardware is pending.
+
+- Experimental Movie Collection playback uses FFmpeg 6.1.4 under its
+  [LGPL-2.1-or-later terms](https://ffmpeg.org/legal.html) and compiler-rt
+  18.1.8 builtins under [Apache-2.0 with LLVM exceptions](https://github.com/llvm/llvm-project/blob/llvmorg-18.1.8/compiler-rt/LICENSE.TXT).
+  The build scripts pin source archive digests. The PCSX2 IPU patch adapts
+  upstream GPL-3.0-or-later code from
+  [PCSX2 `337daf7`](https://github.com/PCSX2/pcsx2/commit/337daf7ed9a1529da26abdcbef996407b8071145).

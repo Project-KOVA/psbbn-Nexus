@@ -133,7 +133,11 @@ def main():
         assert (p.returncode==0)==okay,(args,p.returncode,p.stdout,p.stderr)
         assert 'Sanitizer' not in p.stderr,p.stderr
         return p
-    run('refresh')
+    def refresh_counts(added,removed):
+        data=subprocess.check_output([HOST/'worker',image,state,db,'refresh-ui'])
+        events=list(struct.iter_unpack('<4I',data))
+        assert (4,added,removed,0) in events,events
+    refresh_counts(5,0)
     approved=(state/'frame.png').read_bytes()
     composed=(state/'art/0000000000000001/jkt_001.png').read_bytes()
     assert composed[:8]==approved[:8] and composed!=approved
@@ -192,12 +196,50 @@ def main():
     # Missing card and invalid firmware are independently checked on selected X.
     for path in ['POPS/CARDS/NX_0000000000000001/card0.vmc','POPS/POPS.ELF']:
         at=files[path]['at'];write_volume(at,b'\xff');run('launch',uri,okay=False);write_volume(at,volume[at:at+1])
-    # Removal retains stable row identity; refresh does not delete PS2 rows.
+    # A catalog created by the old worker can already contain a missing VCD.
+    # Recompute its checksum exactly as the on-disk encoder does.
+    old=bytearray((state/'catalog.nxp').read_bytes())
+    struct.pack_into('<I',old,104+16,2)
+    old[72:104]=bytes(32)
+    old[72:104]=hashlib.sha256(old).digest()
+    (state/'catalog.nxp').write_bytes(old)
     at,count=entry_locations['POPS/One.VCD'];deleted=bytearray(volume[at:at+count])
     for i in range(0,count,32):deleted[i]&=0x7f
-    write_volume(at,deleted);run('launch',uri,okay=False);run('refresh')
+    write_volume(at,deleted);run('launch',uri,okay=False);refresh_counts(0,1)
+    assert not sql("select uri from sce_game where uri='%s'" % uri)
+    assert struct.unpack_from('<I',(state/'catalog.nxp').read_bytes(),12)[0]==4
+    assert sql("select count(*) from sce_game where title='PS2 retained'")=='1'
+    assert json.loads(run('refresh').stdout)['rows']==4
+    write_volume(at,volume[at:at+count]);refresh_counts(1,0);run('launch',uri)
     assert sql("select uri from sce_game where title_id='SCUS_000.01'")==uri
-    write_volume(at,volume[at:at+count]);run('refresh');run('launch',uri)
+    # Rename two real fixture VCDs into one set, then remove a member.
+    # Disable native launch here so this check only exercises catalog grouping.
+    capabilities=state/'capabilities'
+    original_caps=capabilities.read_bytes()
+    capabilities.unlink()
+    pops=pos(directories['POPS'])
+    def write_set(members,added,removed):
+        page=bytearray()
+        for path,data in rows['POPS']:
+            if path in ('POPS/One.VCD','POPS/Two.VCD'):
+                disc=1 if path=='POPS/One.VCD' else 2
+                if disc not in members:continue
+                cluster,length=struct.unpack_from('<IQ',data,52)
+                data=entry(f'Story (Disc {disc}).VCD',cluster,length)
+            page.extend(data)
+        write_volume(pops,page.ljust(cluster_bytes,b'\0'))
+        refresh_counts(added,removed)
+    write_set({1,2},1,2)
+    assert sql("select count(*) from sce_game where title='Story [Unavailable]'")=='1'
+    assert not sql("select uri from sce_game where uri='%s'" % uri)
+    write_set({1},0,0)
+    assert sql("select count(*) from sce_game where title='Story (Disc 1) [Unavailable]'")=='1'
+    assert not sql("select uri from sce_game where title_id='SCUS_000.02'")
+    write_set(set(),0,1)
+    assert not sql("select uri from sce_game where title like 'Story%'")
+    write_volume(pops,volume[pops:pops+cluster_bytes])
+    capabilities.write_bytes(original_caps)
+    run('refresh');run('launch',uri)
     # SQL failure restores the previous snapshot and leaves X blocked until
     # successful explicit refresh repairs the paired publication state.
     before=(state/'catalog.nxp').read_bytes()
@@ -211,7 +253,8 @@ def main():
         stream.seek(EXFAT);assert stream.read(len(volume))==volume
     result=dict(rows=5,ready=3,ps2_rows_preserved=True,selected_launch_token=True,source_unchanged=True,
         standalone_defaults_to_shared=True,existing_per_game_saves_preserved=True,explicit_per_game_preserved=True,
-        stale_header_card_firmware_rejected=True,removal_id_retained=True,sql_snapshot_rollback=True,
+        stale_header_card_firmware_rejected=True,missing_row_removed=True,returning_id_retained=True,
+        rename_and_multidisc_removal=True,sql_snapshot_rollback=True,
         incomplete_publication_blocked=True,catalog_corruption_rejected=True,new_cards_no_overwrite=True,
         blank_card_sha256=card_sha,positive_cover_cached=True,malformed_cover_fallback=True,target_or_emulator_run=False)
     (HOST/'integration.json').write_text(json.dumps(result,indent=2)+'\n')
