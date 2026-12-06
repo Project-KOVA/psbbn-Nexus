@@ -46,7 +46,13 @@ Profiles cover loader selection, compatibility modes, display presets, the PS2 s
 
 ### PlayStation 1 games
 
-Experimental PlayStation support registers **VCD** files in the same catalog, with Favorites and a jewel-case frame for each title. WIP
+RC8 registers PlayStation games as `.VCD` files in Game Collection, with Favorites and a jewel-case frame for each title.
+
+**PS1 setup for RC8.** Orbit Beta 3 creates `POPS/`, the volume marker, and blank shared virtual memory cards during installation. To enable PS1 playback, copy your own `POPS.ELF` and `IOPRP252.IMG` into `POPS/` at the root of the internal drive’s exFAT games partition. Keep your existing `POPS/` files and saves when updating.
+
+Use **Orbit → Import Games → PS1 / PSXCore** to prepare VCDs, then run **System Configuration → Refresh Library** on the PS2. Put all discs for a multi-disc game in the same folder and use a common title with ` (Disc 1)`, ` (Disc 2)`, and so on. Use **Triangle → Launch Disc** to pick the starting disc or **Triangle → Game Settings → Disc Assignment** to review the set.
+
+When the game asks for another disc, hold **L2 + R2 + Select** on controller 1 and press **Up** for Disc 1, **Right** for Disc 2, **Down** for Disc 3, or **Left** for Disc 4. Release all buttons to insert the selected disc. [RC8 release notes](https://github.com/Project-KOVA/psbbn-Nexus/releases/tag/psbbn-nexus-rc8)
 
 ## Channels and customization
 
