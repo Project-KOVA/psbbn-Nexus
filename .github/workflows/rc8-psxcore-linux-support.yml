@@ -1,0 +1,24 @@
+name: Package RC8 PSXCore Linux support
+
+on:
+  push:
+    branches: [rc8-psxcore-linux-support]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare the PS1 folder
+        run: python3 tools/ps1/rc8-linux-support/package.py rc8-psxcore-support
+      - name: Upload the Linux support ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: PSBBN-Nexus-Third-Party-RC8-PS1-Support
+          path: rc8-psxcore-support/
+          if-no-files-found: error
