@@ -111,7 +111,7 @@ The **OSDMenu MBR** boots Nexus directly from the internal drive. **Triangle** a
 
 ## OrbitPS2 Manager
 
-**Windows x64 download** · [Portable ZIP for v0.1.2](https://github.com/dnunezx/OrbitPS2-Manager-LUNA-edition/releases/download/v0.1.2/OrbitPS2-Manager-LUNA-Edition-0.1.2-win-x64-portable.zip) · [Installer, checksums and release notes](https://github.com/dnunezx/OrbitPS2-Manager-LUNA-edition/releases/tag/v0.1.2)
+**Windows x64 download** · [Beta 2 portable ZIP](https://github.com/dnunezx/OrbitPS2-Manager-LUNA-edition/releases/download/v2.0.0-beta.2/OrbitPS2-Manager-LUNA-Edition-2.0.0-beta.2-win-x64-portable.zip) · [Beta 2 installer, checksums and release notes](https://github.com/dnunezx/OrbitPS2-Manager-LUNA-edition/releases/tag/v2.0.0-beta.2)
 
 **OrbitPS2 Manager** is the Windows companion for Nexus. Its **Nexus Manager** module verifies image packages, prepares drives and updates compatible installations while preserving games, saves and settings. The preview includes operation progress, readback verification and rollback journaling. Orbit also imports discs and transfers games to the content volume.
 
