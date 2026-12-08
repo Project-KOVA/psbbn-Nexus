@@ -1,0 +1,48 @@
+name: Build Nexus Forwarder
+
+on:
+  push:
+    branches: [nexus-forwarder-v01]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  forwarder:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install the pinned PS2DEV toolchain
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 --output ps2dev-ubuntu-latest.tar.gz \
+            https://github.com/ps2dev/ps2dev/releases/download/v2.0.0/ps2dev-ubuntu-latest.tar.gz
+          echo 'c8e5dedccf62084d476894e88cd0451b57f1ed288e741eb3c1263010aaffc028  ps2dev-ubuntu-latest.tar.gz' | sha256sum -c
+          tar -xzf ps2dev-ubuntu-latest.tar.gz
+          echo "PS2DEV=$RUNNER_TEMP/ps2dev" >> "$GITHUB_ENV"
+          echo "PS2SDK=$RUNNER_TEMP/ps2dev/ps2sdk" >> "$GITHUB_ENV"
+          for path in ee/bin iop/bin ps2sdk/bin; do
+            echo "$RUNNER_TEMP/ps2dev/$path" >> "$GITHUB_PATH"
+          done
+      - name: Build and package the forwarder
+        run: |
+          sh tools/build_nexus_forwarder.sh
+          out=build/nexus-forwarder-v01
+          bundle="$RUNNER_TEMP/nexus-forwarder"
+          mkdir -p "$bundle/licenses"
+          cp "$out/NEXUS-FORWARDER.ELF" "$out/SHA256SUMS.txt" "$bundle/"
+          cp docs/NEXUS-FORWARDER.md "$bundle/README.md"
+          cp LICENSE "$bundle/licenses/NEXUS-LICENSE.txt"
+          cp licenses/PS2SDK-LICENSE "$bundle/licenses/PS2SDK-LICENSE.txt"
+          (cd "$bundle" && sha256sum -c SHA256SUMS.txt)
+          cat "$out/SHA256SUMS.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the forwarder test build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: PSBBN-Nexus-Forwarder-v01
+          path: ${{ runner.temp }}/nexus-forwarder
+          retention-days: 90
+          if-no-files-found: error
