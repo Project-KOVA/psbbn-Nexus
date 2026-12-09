@@ -32,6 +32,7 @@ static const char *disk_path = "/dev/hda";
 static char map_path[1024], pending_path[1024], database[1024], lock_path[1024];
 static char checkpoint[1024], catalog_copy[1024], damaged[1024], damaged_journal[1024], journal[1024];
 static const char pending_marker[] = "NXM1\n";
+static const char catalog_header[] = "** This file contains an SQLite 2.1 database **";
 static const char *const schema =
     "CREATE TABLE NexusMusicTrack (path TEXT PRIMARY KEY, folder TEXT, album INTEGER, track INTEGER,"
     " serial TEXT, bytes INTEGER, modified TEXT, crc TEXT, pcm INTEGER, title TEXT, albumname TEXT,"
@@ -121,8 +122,7 @@ static int checked_page(void *out, int count, char **values, char **columns)
  * touches unchecked SQLite pages. An I/O or lock failure is inconclusive. */
 static int check_catalog(const char *path)
 {
-    static const char header[] = "** This file contains an SQLite 2.1 database **";
-    char found[sizeof(header)];
+    char found[sizeof(catalog_header)];
     struct stat st;
     char *error = NULL;
     sqlite *db;
@@ -136,7 +136,7 @@ static int check_catalog(const char *path)
     do { size = read(fd, found, sizeof(found)); } while (size < 0 && errno == EINTR);
     close(fd);
     if (size < 0) return CATALOG_ERROR;
-    if (size != sizeof(found) || memcmp(found, header, sizeof(found))) return CATALOG_DAMAGED;
+    if (size != sizeof(found) || memcmp(found, catalog_header, sizeof(found))) return CATALOG_DAMAGED;
     db = sqlite_open(path, 0600, &error);
     if (!db) {
         rc = error && !strcmp(error, sqlite_error_string(SQLITE_CORRUPT)) ? CATALOG_DAMAGED : CATALOG_ERROR;
@@ -155,6 +155,61 @@ static int check_catalog(const char *path)
     if (rc == SQLITE_CORRUPT || rc == SQLITE_ABORT || (!rc && (integrity != 2 || layout != 1)))
         return CATALOG_DAMAGED;
     return rc ? CATALOG_ERROR : CATALOG_OK;
+}
+
+static int absent(const char *path)
+{
+    struct stat st;
+    return lstat(path, &st) && errno == ENOENT;
+}
+
+static ssize_t read_catalog(int fd, void *buffer, size_t length)
+{
+    ssize_t bytes;
+    do { bytes = read(fd, buffer, length); } while (bytes < 0 && errno == EINTR);
+    return bytes;
+}
+
+/* The checkpoint is checked before publication and only ever replaced by
+ * rename. Compare bytes under SQLite 2's whole-file read lock. Timestamps
+ * alone cannot detect changes within a single legacy ext2 clock tick. */
+static int checkpoint_matches(void)
+{
+    struct flock read_lock = {0};
+    struct stat live_info, saved_info;
+    char live[8192], saved[8192];
+    off_t remaining;
+    int db_fd, saved_fd = -1, equal = 0;
+
+    if (!absent(pending_path) || !absent(journal)) return 0;
+    db_fd = open(database, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    if (db_fd < 0) return 0;
+    read_lock.l_type = F_RDLCK;
+    read_lock.l_whence = SEEK_SET;
+    if (fstat(db_fd, &live_info) || !S_ISREG(live_info.st_mode) ||
+        live_info.st_size < 1024 || live_info.st_size % 1024 ||
+        fcntl(db_fd, F_SETLK, &read_lock) || !absent(journal)) goto done;
+    saved_fd = open(checkpoint, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    if (saved_fd < 0 || fstat(saved_fd, &saved_info) || !S_ISREG(saved_info.st_mode) ||
+        live_info.st_size != saved_info.st_size ||
+        (live_info.st_dev == saved_info.st_dev && live_info.st_ino == saved_info.st_ino)) goto done;
+    if (read_catalog(db_fd, live, sizeof(catalog_header)) != sizeof(catalog_header) ||
+        read_catalog(saved_fd, saved, sizeof(catalog_header)) != sizeof(catalog_header) ||
+        memcmp(live, catalog_header, sizeof(catalog_header)) ||
+        memcmp(live, saved, sizeof(catalog_header))) goto done;
+    remaining = live_info.st_size - sizeof(catalog_header);
+    while (remaining) {
+        size_t length = remaining < (off_t)sizeof(live) ? (size_t)remaining : sizeof(live);
+        if (read_catalog(db_fd, live, length) != (ssize_t)length ||
+            read_catalog(saved_fd, saved, length) != (ssize_t)length ||
+            memcmp(live, saved, length)) goto done;
+        remaining -= (off_t)length;
+    }
+    equal = 1;
+done:
+    if (saved_fd >= 0) close(saved_fd);
+    close(db_fd);
+    return equal;
 }
 
 static int copy_catalog(const char *source, const char *dest)
@@ -780,7 +835,7 @@ int main(int argc, char **argv)
     sqlite *db = NULL;
     struct stat st;
     unsigned added = 0, removed = 0, skipped = 0;
-    int lock, result = 1, run_refresh, boot, published = 0, restored = 0;
+    int lock, result = 1, run_refresh, boot, published = 0, restored = 0, reused = 0;
 #ifdef NX_MUSIC_HOST_TEST
     if (argc != 5) return 2;
     catalog_dir = argv[2];
@@ -803,7 +858,8 @@ int main(int argc, char **argv)
     lock = open(lock_path, O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0600);
     if (lock < 0) return 1;
     if (flock(lock, LOCK_EX | LOCK_NB)) goto done;
-    if (boot) {
+    if (boot) reused = checkpoint_matches();
+    if (boot && !reused) {
         int health = catalog_child(database, 0);
         if (health == CATALOG_DAMAGED) {
             if (restore_checkpoint()) goto done;
@@ -815,10 +871,11 @@ int main(int argc, char **argv)
     if (!db) goto done;
     sqlite_busy_timeout(db, 1000);
     if (recover(db, boot)) goto done;
-    if (boot && !restored && save_checkpoint(db)) goto done;
+    if (boot && !restored && !reused && save_checkpoint(db)) goto done;
     if (run_refresh && (refresh(db, &added, &removed, &skipped, &published) ||
                        (published && save_checkpoint(db)))) goto done;
     if (restored) fprintf(stderr, "Music catalog restored from checkpoint\n");
+    if (reused) fprintf(stderr, "Music catalog checkpoint reused\n");
     result = 0;
 done:
     if (db) sqlite_close(db);
