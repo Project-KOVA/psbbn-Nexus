@@ -32,6 +32,10 @@ query() { "$sqlite" "$db" "$1"; }
 
 worker boot "$populated"
 cmp "$stock" "$checkpoint"
+checkpoint_inode=$(ls -i "$checkpoint" | awk '{print $1}')
+worker boot "$populated" 2>"$check/reuse.log"
+grep -Fx 'Music catalog checkpoint reused' "$check/reuse.log"
+test "$(ls -i "$checkpoint" | awk '{print $1}')" = "$checkpoint_inode"
 test "$(worker refresh "$populated")" = '1 added, 0 removed, 0 skipped'
 cmp "$db" "$checkpoint"
 cp "$map" "$check/expected.nxm"
@@ -41,6 +45,17 @@ python3 -c 'import struct,sys; assert (5,0,0,0) in struct.iter_unpack("<4I",open
 uri=$(query "SELECT url FROM SCEI_Jukebox WHERE songname='Evening Tone';")
 test "$uri" = /opt2/MusicCh/contents/NEXUS_MP3/R00000001/track01.mp3
 query "INSERT INTO SCEI_Jukebox_favorite_color VALUES(1,'$uri',1,NULL);"
+worker boot "$populated"
+cmp "$db" "$checkpoint"
+
+# A healthy checkpoint must never suppress playback-map repair on boot.
+checkpoint_inode=$(ls -i "$checkpoint" | awk '{print $1}')
+printf 'damaged map' > "$map"
+worker boot "$populated"
+cmp "$check/expected.nxm" "$map"
+test "$(ls -i "$checkpoint" | awk '{print $1}')" = "$checkpoint_inode"
+
+rm "$checkpoint"
 worker boot "$populated"
 cmp "$db" "$checkpoint"
 

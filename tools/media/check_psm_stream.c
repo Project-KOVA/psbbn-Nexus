@@ -29,8 +29,10 @@ int main(int argc, char **argv)
     assert(psm_seek(fd,0,SEEK_END)==(off_t)session.saved.bytes);
     char actual[131072], expected[131072];
     assert(psm_read(fd,actual,1)==0);
-    assert(psm_seek(fd,1,SEEK_END)==-1 && errno==EINVAL);
-    assert(psm_seek(fd,-37,SEEK_CUR)==(off_t)session.saved.bytes-37);
+    assert(psm_seek(fd,1,SEEK_END)==(off_t)session.saved.bytes+1);
+    assert(psm_read(fd,actual,1)==0);
+    assert(psm_seek(fd,-1,SEEK_SET)==-1 && errno==EINVAL);
+    assert(psm_seek(fd,-38,SEEK_CUR)==(off_t)session.saved.bytes-37);
     assert(psm_read(fd,actual,64)==37);
     assert(psm_seek(fd,0,SEEK_SET)==0);
     int reference=psm_open(argv[3],O_RDONLY);
