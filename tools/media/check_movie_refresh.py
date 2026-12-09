@@ -21,7 +21,7 @@ from combine_preview_volume import FixtureVolume, add_directories, align_fixture
 from fixture_v04 import apa, boot_checksums
 
 
-def main(work, receipt, psm=None):
+def main(work, receipt, psms=(), mp4_cover=None):
     os.environ['ASAN_OPTIONS']='detect_leaks=0'
     flags=['-fsanitize=address,undefined','-no-pie']
     cli = INPUTS/'ui/appearance/build/nexus-integrated-v01/sqlite2/sqlite'
@@ -128,6 +128,62 @@ def main(work, receipt, psm=None):
     assert query("select create_date from sce_movie where title='Motion.mp4'")=='20240229130705'
     assert query("select count(*) from sce_movie where uri in (select uri from NexusMovieFile) and create_date=20261203000101")=='0'
     volume(pair); scan((0,0,0))
+    catalog=query("select title,uri,create_date from sce_movie order by uri")
+    saved_files={file.name:file.read_bytes() for file in entries.iterdir()}
+    entry.unlink()
+    hidden_cover=cover.with_suffix('.backup')
+    cover.rename(hidden_cover)
+    assert subprocess.run([worker,'refresh-ui',db,entries,disk,cover],stdout=subprocess.DEVNULL).returncode
+    assert query("select title,uri,create_date from sce_movie order by uri")==catalog
+    assert not entry.exists()
+    hidden_cover.rename(cover)
+    scan((0,0,0),1)
+    assert query("select title,uri,create_date from sce_movie order by uri")==catalog
+    assert {file.name:file.read_bytes() for file in entries.iterdir()}==saved_files
+    subprocess.run([decoder,disk,path.rstrip(b'\0').decode(),'/dev/null','/dev/null','120','192000'],check=True)
+    scan((0,0,0))
+
+    template = cover.read_bytes()
+    if mp4_cover:
+        cover_data = mp4_cover.read_bytes()
+    else:
+        colored = bytearray(template)
+        colored[208] ^= 1
+        cover_data = colored + struct.pack('<4sQII',b'NXC1',len(second_clip),
+                                          zlib.crc32(second_clip[:4096]),zlib.crc32(colored[208:]))
+    assert len(cover_data)==66768+20
+    assert struct.unpack('<4sQII',cover_data[66768:]) == (
+        b'NXC1',len(second_clip),zlib.crc32(second_clip[:4096]),zlib.crc32(cover_data[208:66768]))
+    cover_name = second+'.nxcover'
+
+    def scan_cover(data, updated):
+        volume([('Motion.mp4',original),('Nested',[(cover_name,bytes(data)),(second,second_clip)])])
+        scan((0,0,0),updated)
+        assert query("select title,uri,create_date from sce_movie order by uri")==catalog
+        assert entry.read_bytes()[-220:]==record[-220:]
+
+    scan_cover(cover_data,1)
+    assert entry.read_bytes()[208:66768]==cover_data[208:66768]
+    artwork_time=entry.stat().st_mtime_ns
+    scan_cover(cover_data,0)
+    assert entry.stat().st_mtime_ns==artwork_time
+    replaced=bytearray(cover_data)
+    replaced[208]^=2
+    struct.pack_into('<I',replaced,66784,zlib.crc32(replaced[208:66768]))
+    scan_cover(replaced,1)
+    assert entry.read_bytes()[208:66768]==replaced[208:66768]
+    replaced[66780]^=1
+    scan_cover(replaced,1)
+    assert entry.read_bytes()==record
+    scan_cover(cover_data,1)
+    corrupt=bytearray(cover_data)
+    corrupt[208]^=1
+    scan_cover(corrupt,1)
+    assert entry.read_bytes()==record
+    scan_cover(cover_data,1)
+    volume(pair); scan((0,0,0),1)
+    assert entry.read_bytes()==record
+
     changed=second_clip+struct.pack('>I4s',8,b'free')
     volume([('Nested',[(second,changed)])]); scan((0,1,0),1)
     assert not entry.exists()
@@ -143,16 +199,43 @@ def main(work, receipt, psm=None):
     assert query("select path,slot,signature from NexusMovieFile")==stable
     volume([]); scan((0,1,0))
     assert query('select title,uri from sce_movie order by uri;')==stock and not list(entries.iterdir())
-    if psm is not None:
-        clip=psm.read_bytes()
+    if psms:
+        thumb_start, header_size = 208, 66768
+        clips = [(f'Clip {i}.psm', psm.read_bytes()) for i, psm in enumerate(psms, 1)]
+        clip = clips[0][1]
         malformed=bytearray(clip)
-        malformed[66768]=255
-        volume([('Nested',[('Stock Player.psm',clip)]),('Invalid.psm',bytes(malformed))])
-        scan((1,0,1))
-        slot=query("select slot from NexusMovieFile where path='Movies/Nested/Stock Player.psm'")
+        malformed[header_size]=255
+        unusual_cover = bytearray(clip)
+        unusual_cover[179] ^= 1
+        volume([('Nested',clips),('Invalid.psm',bytes(malformed)),('Other Cover.psm',bytes(unusual_cover))])
+        scan((len(clips)+1,0,1))
+
+        def movie_slot(path):
+            return query(f"select slot from NexusMovieFile where path='{path}'")
+
+        template = cover.read_bytes()
+        slot = movie_slot('Movies/Nested/Clip 1.psm')
         alias=entries/f'nxv-{int(slot):08}.psm'
+        original_alias=alias.read_bytes()
+        assert original_alias[thumb_start:header_size] == clip[thumb_start:header_size]
+        assert original_alias[thumb_start:header_size] != template[thumb_start:header_size]
+        other_slot = movie_slot('Movies/Other Cover.psm')
+        fallback = (entries/f'nxv-{int(other_slot):08}.psm').read_bytes()
+        assert fallback[thumb_start:header_size] == template[thumb_start:header_size]
+
+        # Reproduce an intact RC8 catalog entry with the previous stock cover.
+        catalog = query("select title,uri,create_date from sce_movie order by uri")
+        alias.write_bytes(original_alias[:thumb_start] + template[thumb_start:] +
+                          original_alias[header_size:header_size+8] + original_alias[-220:])
+        scan((0,0,1),1)
+        assert query("select title,uri,create_date from sce_movie order by uri") == catalog
+        assert alias.read_bytes() == original_alias
+        alias.unlink()
+        scan((0,0,1),1)
+        assert movie_slot('Movies/Nested/Clip 1.psm') == slot
+        assert alias.read_bytes()==original_alias
         magic,_,size,_,crc,path=struct.unpack('<4sIQQI192s',alias.read_bytes()[-220:])
-        assert (magic,size,crc,path.split(b'\0',1)[0])==(b'NXV1',len(clip),zlib.crc32(clip[:4096]),b'Movies/Nested/Stock Player.psm')
+        assert (magic,size,crc,path.split(b'\0',1)[0])==(b'NXV1',len(clip),zlib.crc32(clip[:4096]),b'Movies/Nested/Clip 1.psm')
         # The callbacks use real exFAT and POSIX I/O. The unrelated GS types
         # only need declarations while compiling the target source on the host.
         gs=work/'linux/ps2/dev.h'
@@ -164,13 +247,27 @@ def main(work, receipt, psm=None):
         subprocess.run(['cc','-O2','-Wall','-Wextra','-Werror','-ffunction-sections','-fdata-sections','-I'+str(work),
                         '-Iinclude','-DNX_PATH_ONLY','tools/media/check_psm_stream.c','src/discovery/exfat.c',
                         'src/discovery/layout.c','src/discovery/catalog.c','-Wl,--gc-sections','-o',bridge],cwd=ROOT,check=True)
-        subprocess.run([bridge,disk,path.split(b'\0',1)[0].decode(),psm.resolve()],check=True)
+        for (name, source), psm in zip(clips, psms, strict=True):
+            path = 'Movies/Nested/'+name
+            clip_slot = movie_slot(path)
+            generated = (entries/f'nxv-{int(clip_slot):08}.psm').read_bytes()
+            assert generated[thumb_start:header_size] == source[thumb_start:header_size]
+            if clip_slot != slot:
+                assert generated[thumb_start:header_size] != original_alias[thumb_start:header_size]
+            subprocess.run([bridge,disk,path,psm.resolve()],check=True)
+        entry_times = {file.name:file.stat().st_mtime_ns for file in entries.iterdir()}
         scan((0,0,1))
-        volume([]); scan((0,1,0))
+        assert {file.name:file.stat().st_mtime_ns for file in entries.iterdir()} == entry_times
+        volume([]); scan((0,len(clips)+1,0))
     receipt.write_text(json.dumps(dict(migration=True, nested_mp4=True, unsupported_skipped=True,
-        cached_repeat=True,replacement=True,removal=True,read_failure=True,interrupted_publication=True,
+        cached_repeat=True,missing_entry_repaired=True,replacement=True,removal=True,
+        read_failure=True,interrupted_publication=True,
         stock_rows_preserved=True,stock_dialog=True,second_clip_frames=120,duration_seconds=4,
-        legacy_date_updated=True,psm_catalog_checked=psm is not None,psm_stream_checked=psm is not None,
+        legacy_date_updated=True,psm_catalog_checked=bool(psms),psm_stream_checked=bool(psms),
+        psm_artwork_checked=len(psms),psm_artwork_migration=bool(psms),
+        psm_artwork_fallback=bool(psms),psm_unchanged_artwork_reused=bool(psms),
+        mp4_cover_migration=True,mp4_cover_replacement=True,mp4_cover_fallback=True,
+        orbit_mp4_cover_input=mp4_cover is not None,
         physical_tested=False),indent=2)+'\n')
     print('Movie refresh catalog, selected record, rollback and stock dialog checks passed.')
 
@@ -178,7 +275,8 @@ def main(work, receipt, psm=None):
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--receipt',type=Path,default=OUT/'scan-check.json')
-    parser.add_argument('--psm',type=Path)
+    parser.add_argument('--psm',type=Path,action='append',default=[])
+    parser.add_argument('--mp4-cover',type=Path)
     args=parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        main(Path(tmp), args.receipt, args.psm)
+        main(Path(tmp), args.receipt, args.psm, args.mp4_cover)

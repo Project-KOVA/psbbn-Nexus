@@ -25,10 +25,29 @@
 #define LEGACY_ROW "uri='" NX_MOVIE_SAMPLE_URI "' AND album_name='" LEGACY_ALBUM "' AND title='Motion.mp4' AND content_type=260"
 #define ALBUM_ID ALBUM NX_MOVIE_ENTRY_URI
 #define MOVIE_COLUMNS "(title,album_name,create_date,uri,album_id,content_type,content_subtype,content_attr,table_version)"
+#define PSM_TIM2_OFFSET 144
+#define PSM_PIXELS_OFFSET 208
+#define COVER_READ_CHUNK 65536u
+#define COVER_SUFFIX ".nxcover"
+#define COVER_TRAILER_BYTES 20
+#define MOVIE_INFO_BYTES 8
+#define ENTRY_BYTES (NX_MOVIE_PSM_HEADER_BYTES+MOVIE_INFO_BYTES+NX_MOVIE_RECORD_BYTES)
 static const char *database=NX_MOVIE_CATALOG, *folder=NX_MOVIE_ENTRIES;
 static const char *thumbnail=NX_MOVIE_DIR "/Motion.psm", *disk_path=NX_MMCE_INTERNAL_PATH;
 int nx_movie_supported(const struct nx_reader *);
 int nx_movie_psm_supported(const struct nx_reader *);
+
+struct cover_file {
+    char movie[sizeof(((struct nx_movie_record *)0)->path)];
+    struct nx_exfat_file file;
+};
+
+struct movie_artwork {
+    const unsigned char *header;
+    unsigned char stamp[8];
+    size_t stamp_size;
+    int from_cover;
+};
 
 struct scan {
     sqlite *db;
@@ -36,6 +55,9 @@ struct scan {
     unsigned next_slot,added,updated,skipped;
     struct nx_exfat volume;
     struct nx_exfat_cursor cursor;
+    struct cover_file *covers;
+    size_t cover_count, cover_capacity;
+    unsigned char *cover_data;
 };
 
 static int integer(void *dest,int n,char **v,char **names)
@@ -82,40 +104,160 @@ static int movie_read(void *ctx,uint64_t at,void *buf,size_t size)
     return 0;
 }
 
+static uint32_t crc32(const unsigned char *data,size_t size)
+{
+    uint32_t crc=~0u;
+    size_t i;
+    unsigned bit;
+    for (i=0;i<size;i++) {
+        crc^=data[i];
+        for (bit=0;bit<8;bit++) crc=(crc>>1)^(0xedb88320u&(0u-(crc&1)));
+    }
+    return ~crc;
+}
+
+static uint32_t little32(const unsigned char *p)
+{
+    return p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24;
+}
+
+static int by_movie(const void *a,const void *b)
+{
+    const struct cover_file *left=a,*right=b;
+    return strcmp(left->movie,right->movie);
+}
+
+static int collect_cover(void *context,const char *path,const struct nx_exfat_file *file)
+{
+    struct scan *s=context;
+    struct cover_file *item;
+    size_t length=strlen(path), suffix=sizeof(COVER_SUFFIX)-1;
+    if (length<=suffix+4 || strcasecmp(path+length-suffix-4,".mp4" COVER_SUFFIX) ||
+        file->length!=NX_MOVIE_PSM_HEADER_BYTES+COVER_TRAILER_BYTES ||
+        file->valid_length!=file->length || length-suffix>=sizeof(item->movie)) return NX_EX_OK;
+    if (s->cover_count==s->cover_capacity) {
+        size_t capacity=s->cover_capacity?s->cover_capacity*2:32;
+        item=realloc(s->covers,capacity*sizeof(*item));
+        if (!item) return NX_EX_IO;
+        s->covers=item;
+        s->cover_capacity=capacity;
+    }
+    item=&s->covers[s->cover_count++];
+    memcpy(item->movie,path,length-suffix);
+    item->movie[length-suffix]=0;
+    item->file=*file;
+    return NX_EX_OK;
+}
+
+/* The sidecar contains the stock header, then NXC1, the source size and
+ * prefix CRC, and a CRC over the indexed pixels and palette, all LE. */
+static int load_cover(struct scan *s,const struct nx_movie_record *movie,struct movie_artwork *art)
+{
+    const struct cover_file *found;
+    struct cover_file key;
+    struct nx_exfat_cursor cursor;
+    const unsigned char *trailer;
+    uint32_t checksum;
+    if (!s->cover_count) return NX_EX_OK;
+    strcpy(key.movie,movie->path);
+    found=bsearch(&key,s->covers,s->cover_count,sizeof(*s->covers),by_movie);
+    if (!found) return NX_EX_OK;
+    if (!s->cover_data) {
+        s->cover_data=malloc(NX_MOVIE_PSM_HEADER_BYTES+COVER_TRAILER_BYTES);
+        if (!s->cover_data) return NX_EX_IO;
+    }
+    nx_exfat_cursor_init(&cursor,&found->file);
+    if (nx_exfat_cursor_read(&s->volume,&cursor,0,s->cover_data,COVER_READ_CHUNK) ||
+        nx_exfat_cursor_read(&s->volume,&cursor,COVER_READ_CHUNK,s->cover_data+COVER_READ_CHUNK,
+                             NX_MOVIE_PSM_HEADER_BYTES+COVER_TRAILER_BYTES-COVER_READ_CHUNK))
+        return NX_EX_IO;
+    trailer=s->cover_data+NX_MOVIE_PSM_HEADER_BYTES;
+    if (memcmp(trailer,"NXC1",4) || little32(trailer+4)!=(uint32_t)movie->bytes ||
+        little32(trailer+8)!=(uint32_t)(movie->bytes>>32) || little32(trailer+12)!=movie->crc)
+        return NX_EX_OK;
+    checksum=crc32(s->cover_data+PSM_PIXELS_OFFSET,NX_MOVIE_PSM_HEADER_BYTES-PSM_PIXELS_OFFSET);
+    if (checksum!=little32(trailer+16)) return NX_EX_OK;
+    art->header=s->cover_data;
+    art->from_cover=1;
+    memcpy(art->stamp,trailer,4);
+    memcpy(art->stamp+4,trailer+16,4);
+    art->stamp_size=8;
+    return NX_EX_OK;
+}
+
+static int artwork_stale(const char *path,off_t size,const struct movie_artwork *art)
+{
+    FILE *entry;
+    unsigned char stamp[8];
+    int matches;
+    if (size!=(off_t)(ENTRY_BYTES+art->stamp_size)) return 1;
+    if (!art->from_cover) return 0;
+    entry=fopen(path,"rb");
+    if (!entry) return -1;
+    matches=!fseek(entry,NX_MOVIE_PSM_HEADER_BYTES+MOVIE_INFO_BYTES,SEEK_SET) &&
+        fread(stamp,1,art->stamp_size,entry)==art->stamp_size &&
+        !memcmp(stamp,art->stamp,art->stamp_size);
+    if (ferror(entry)) { fclose(entry); return -1; }
+    fclose(entry);
+    return !matches;
+}
+
 static void entry_name(char *out,unsigned slot) { sprintf(out,"nxv-%08u.psm",slot); }
+
+static int entry_path(char *out,size_t size,unsigned slot)
+{
+    char name[32];
+    entry_name(name,slot);
+    return snprintf(out,size,"%s/%s",folder,name)>=(int)size?-1:0;
+}
 
 /* Immutable generations let the SQLite transaction switch both the catalog row
  * and the playback record together. The signed thumbnail reader uses the header. */
-static int write_entry(struct scan *s,const struct nx_movie_record *record,const char *title, int duration)
+static int write_entry(struct scan *s,const struct nx_movie_record *record,const char *title,
+                       int duration,const struct movie_artwork *art,const char *restore_path)
 {
-    unsigned char buf[4096]; char name[32],path[1024];
-    FILE *in,*out; int fd,ok=0; size_t n,total=0;
+    unsigned char buf[4096]; char path[1024];
+    FILE *in,*out; int fd,ok=0,embedded_art=0; size_t n,total=0;
     in=fopen(thumbnail,"rb");
     if (!in) return -1;
     do {
         if (s->next_slot>=99999999) { fclose(in); return -1; }
-        entry_name(name,++s->next_slot);
-        if (snprintf(path,sizeof(path),"%s/%s",folder,name)>=(int)sizeof(path)) { fclose(in); return -1; }
+        if (entry_path(path,sizeof(path),++s->next_slot)) { fclose(in); return -1; }
         fd=open(path,O_WRONLY|O_CREAT|O_EXCL,0644);
     } while (fd<0 && errno==EEXIST);
     if (fd<0) { fclose(in); return -1; }
     out=fdopen(fd,"wb");
     if (!out) { close(fd); fclose(in); unlink(path); return -1; }
     while ((n=fread(buf,1,sizeof(buf),in))!=0) {
+        if (n>NX_MOVIE_PSM_HEADER_BYTES-total) break;
         if (!total) {
             size_t len=strlen(title);
-            if (n<144 || memcmp(buf,"PS2S",4)) break;
+            if (n<PSM_PIXELS_OFFSET || memcmp(buf,"PS2S",4)) break;
+            /* Keep the trusted header and only copy pixels and palette from a
+             * source with the same TIM2 layout as the installed template. */
+            embedded_art=art->header && !memcmp(buf+PSM_TIM2_OFFSET,art->header+PSM_TIM2_OFFSET,
+                                               PSM_PIXELS_OFFSET-PSM_TIM2_OFFSET);
             if (len>63) { len=63; while (len && ((unsigned char)title[len]&0xc0)==0x80) len--; }
             memset(buf+80,0,64); memcpy(buf+80,title,len);
+        }
+        if (embedded_art) {
+            size_t start=total?0:PSM_PIXELS_OFFSET;
+            if (art->from_cover) memcpy(buf+start,art->header+total+start,n-start);
+            else if (movie_read(s,total+start,buf+start,n-start)) break;
         }
         if (fwrite(buf,1,n,out)!=n) break;
         total+=n;
     }
-    if (total==66768 && feof(in) && !ferror(in) &&
+    /* Record the artwork before the playback record. Its position
+     * relative to EOF, and the fixed offset of NXI1, stay compatible with RC8. */
+    if (total==NX_MOVIE_PSM_HEADER_BYTES && feof(in) && !ferror(in) &&
         fwrite("NXI1",1,4,out)==4 && fwrite(&duration,1,4,out)==4 &&
+        (!art->stamp_size || fwrite(art->stamp,1,art->stamp_size,out)==art->stamp_size) &&
         fwrite(record,1,NX_MOVIE_RECORD_BYTES,out)==NX_MOVIE_RECORD_BYTES && !fflush(out) && !fsync(fd)) ok=1;
     if (fclose(out)) ok=0;
     fclose(in);
+    /* Restore an unchanged movie at its existing URI once the file is complete. */
+    if (ok && restore_path && rename(path,restore_path)) ok=0;
     if (!ok) unlink(path);
     return ok?0:-1;
 }
@@ -146,9 +288,10 @@ static int visit(void *ctx,const char *path,const struct nx_exfat_file *file)
 {
     struct scan *s=ctx;
     struct existing old; struct nx_movie_record r; struct nx_reader reader;
-    unsigned char prefix[4096]; unsigned i,b,n; char signature[112],alias[32];
+    struct movie_artwork art={0};
+    unsigned char prefix[4096]; unsigned n; char signature[112],alias[32];
     const char *title=strrchr(path,'/'),*ext=strrchr(path,'.');
-    int slot,duration,psm; char date[16];
+    int slot,duration,psm,changed,rebuild=0; char date[16],installed[1024];
     if (!ext) return NX_EX_OK;
     psm=!strcasecmp(ext,".psm");
     if (!psm && strcasecmp(ext,".mp4")) return NX_EX_OK;
@@ -158,23 +301,41 @@ static int visit(void *ctx,const char *path,const struct nx_exfat_file *file)
     nx_exfat_cursor_init(&s->cursor,file);
     n=r.bytes<sizeof(prefix)?(unsigned)r.bytes:sizeof(prefix);
     if (movie_read(s,0,prefix,n)) return NX_EX_IO;
-    r.crc=~0u;
-    for (i=0;i<n;i++){ r.crc^=prefix[i]; for(b=0;b<8;b++) r.crc=(r.crc>>1)^(0xedb88320u&(0u-(r.crc&1))); }
-    r.crc^=~0u;
+    r.crc=crc32(prefix,n);
+    if (psm) {
+        art.header=prefix;
+        memcpy(art.stamp,"NXA1",4);
+        art.stamp_size=4;
+    } else if (load_cover(s,&r,&art)!=NX_EX_OK) return NX_EX_IO;
     snprintf(signature,sizeof(signature),"%08x-%llu-%llu-%08x",r.serial,
              (unsigned long long)r.bytes,(unsigned long long)r.modified,r.crc);
     memset(&old,0,sizeof(old));
     if (sqlite_exec_printf(s->db,"SELECT slot,signature FROM NexusMovieFile WHERE path='%q'",existing_row,&old,NULL,path)) return NX_EX_BAD;
     slot=old.slot;
+    changed=!slot || strcmp(signature,old.signature);
+    if (!changed) {
+        struct stat st;
+        if (entry_path(installed,sizeof(installed),slot)) return NX_EX_IO;
+        if (lstat(installed,&st)) {
+            if (errno!=ENOENT) return NX_EX_IO;
+            rebuild=1;
+        } else {
+            if (!S_ISREG(st.st_mode)) return NX_EX_IO;
+            rebuild=artwork_stale(installed,st.st_size,&art);
+            if (rebuild<0) return NX_EX_IO;
+        }
+    }
     creation_date(file,date);
-    if (!slot || strcmp(signature,old.signature)) {
+    if (changed || rebuild) {
         reader.context=s; reader.read_at=movie_read; reader.size=r.bytes;
         if (!(psm?nx_movie_psm_supported(&reader):nx_movie_supported(&reader))) {
             s->skipped++; return s->io_error?NX_EX_IO:NX_EX_OK;
         }
         title=title?title+1:path;
         duration=psm?-1:nx_movie_duration(&reader);
-        if (s->io_error || write_entry(s,&r,title,duration)) return NX_EX_IO;
+        if (s->io_error || write_entry(s,&r,title,duration,&art,rebuild?installed:NULL)) return NX_EX_IO;
+    }
+    if (changed) {
         if (slot) {
             entry_name(alias,slot);
             if (sqlite_exec_printf(s->db,"DELETE FROM sce_movie WHERE album_id='" ALBUM_ID "' AND uri='" NX_MOVIE_ENTRY_URI "/%s'",NULL,NULL,NULL,alias)) return NX_EX_BAD;
@@ -186,6 +347,7 @@ static int visit(void *ctx,const char *path,const struct nx_exfat_file *file)
                 "INSERT INTO sce_movie " MOVIE_COLUMNS " VALUES('%q','" ALBUM "','%q','" NX_MOVIE_ENTRY_URI "/%s','" ALBUM_ID "',260,0,0,512)",
                 NULL,NULL,NULL,path,slot,signature,alias,title,date,alias)) return NX_EX_BAD;
     } else {
+        if (rebuild) s->updated++;
         entry_name(alias,slot);
         if (sqlite_exec_printf(s->db,"UPDATE sce_movie SET create_date='%q' WHERE uri='" NX_MOVIE_ENTRY_URI
                 "/%s' AND create_date!='%q'",NULL,NULL,NULL,date,alias,date)) return NX_EX_BAD;
@@ -225,6 +387,8 @@ static int refresh(struct scan *s)
      * allocations so a full filesystem can recover on the next refresh. */
     clean_entries(s);
     refresh_event(NX_REFRESH_PROGRESS,25,0,0);
+    if (nx_exfat_walk_under(&s->volume,"Movies",collect_cover,s)!=NX_EX_OK) return -1;
+    if (s->cover_count) qsort(s->covers,s->cover_count,sizeof(*s->covers),by_movie);
     if (nx_exfat_walk_under(&s->volume,"Movies",visit,s)!=NX_EX_OK) return -1;
     refresh_event(NX_REFRESH_PROGRESS,75,0,0);
     if (sqlite_exec(db,"SELECT count(*) FROM NexusMovieFile WHERE slot NOT IN (SELECT slot FROM NexusMovieSeen)",integer,&removed,NULL) ||
@@ -275,5 +439,7 @@ int main(int argc,char **argv)
     }
     if (s.fd>=0) close(s.fd);
     close(s.dir);
+    free(s.covers);
+    free(s.cover_data);
     return result;
 }
